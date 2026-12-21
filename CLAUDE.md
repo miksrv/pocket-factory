@@ -128,6 +128,9 @@ against the container on `WEB_PORT` from `.env` (:8000 on the owner's laptop; :8
     `useLeaveGuard`) goes through `await confirm({ title, action, danger, onConfirm })`, never
     `window.confirm`. A destructive question focuses Cancel, keeps the window open while
     `onConfirm` runs and shows its error inline; on a phone it is a bottom sheet.
+  A form with edits calls `useUnsaved(dirty)` (`lib/unsaved.ts`): the sidebar asks, `LeaveBlocker`
+  (`useBlocker`, which is why `main.tsx` uses a data router with one splat route) holds back and
+  forward, `beforeunload` the tab; a save's or delete's own navigation goes through `proceed`.
   - `components/Editor.tsx` shared list+form for agents / skills / projects / routines (an
     `aside` slot shows live state above the form, `overview` the page before one is picked).
   - `components/CodeEditor.tsx` — CodeMirror 6 (`lib/codemirror.ts`, a lazy chunk; a textarea under
@@ -442,7 +445,12 @@ the branch or release (`Delegation in CLAUDE.md, the README and the providers pl
   alone (nothing recorded).
 - `triggers:` is a list of `- schedule: <cron>`, each with an optional `tz:` / `window:` over the
   file's. Several still mean one run at a time; an empty list is a routine that runs only by
-  **Run now** (always available, never a trigger). The 1.5.0 shape still reads: `cron:` is one
+  **Run now** (always available, never a trigger). `- loop: {pause, idle}` (1.9.0, owner's
+  request: a routine that works through a queue) instead of schedules: the next run starts
+  `pause` min (≥ 1) after the last one ended (task done, scripts done), `idle` min (≥ 60, owner's
+  floor) after one that found nothing (`empty`), errored, failed or was stopped; a soft-stop skip
+  waits for the reset. Read from the last run's row each tick (`loopNext`), so it survives
+  restarts; the file's `window:` holds it; the switch (web, Telegram) is the only off. A loop run's question (and that of a chat it handed work to) is never answered for the owner: it waits however long, the loop starts nothing meanwhile, and the answer hours later carries the run on (owner's rule). The 1.5.0 shape still reads: `cron:` is one
   schedule, `- poll:` a schedule whose `prefilter:` becomes the first step (a source with
   `new_only`), `agent:` / `skill:` on top the agent step; the form writes `steps:` on the next
   save. A new-only source's first timed firing marks what exists as seen (`first_run: skip`; the
@@ -576,6 +584,9 @@ the branch or release (`Delegation in CLAUDE.md, the README and the providers pl
 - Agents, skills and projects live only in `data/` (gitignored); `templates/` and `presets/` are
   the install-time seed. What an agent did, including edits to its own files, is the Audit log
   (built live from stream-json, never from transcripts after the fact).
+  `AUDIT_KEEP_DAYS` (1.9.0, default 0 = keep) trims, once a day, a `tool_use`'s long input strings
+  and a `tool_result`'s text older than that to 300 characters (`Store.trimEvents`); rows, `llm`
+  events and the stats stay, a VACUUM runs when a fifth of the file is free.
 - **UI**: the rules are in `DESIGN.md` (look, components, forms, badges, motion). No UI
   framework; agents get a pixel mascot.
 
@@ -591,9 +602,6 @@ the branch or release (`Delegation in CLAUDE.md, the README and the providers pl
 3. Providers: the follow-ups in `docs/plans/providers.md`.
 4. Sandboxes: the open checks of `docs/DEPLOY.md` (OAuth refresh over days, a reboot with the user
    unit), GitHub tokens and SSH keys through the sbx proxy instead of the env.
-5. Hardening: backups of `data/` (`docs/plans/database.md`), `useBlocker` for browser back, one
-   shared status poll.
-6. From the 2026-10-19 review: the chat thread re-renders whole on every keystroke and event
-   (memo + a separate composer); the task page refetches all events every 3 s; `beforeunload` in
-   the file and MCP editors; page tests for Chat, Agents, Audit, Settings, Projects and the bot.
+5. Hardening: backups of `data/` (`docs/plans/database.md`), one shared status poll.
+6. From the 2026-10-19 review: page tests for Chat, Agents, Audit, Settings, Projects and the bot.
    UI simplifications waiting for the owner's call: `docs/plans/ui-review.md`.

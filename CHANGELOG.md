@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0
+
+### Minor Changes
+
+- Routines: Starts "in a loop": the next run follows the last one after a pause, and sleeps an hour or more when there is nothing to do or a run failed; Switch off (web or Telegram) stops it
+- Routines: a question from a routine in a loop waits for your answer however long instead of being answered for you after two hours; the loop sleeps until then
+- Dependencies: Hono 5, TypeScript 6, jsdom 31, jest-dom 8, the rest to their latest versions
+- Fixed: Run from a routine's buttons in Telegram is no longer reported as failed when Telegram answers 502 for a moment; message edits try again
+- Fixed: the provider gateway no longer counts a provider as failing when the agent hangs up itself; a stream the provider drops ends with an error the CLI retries
+- Fixed: the agent form's tool list no longer loses built-in tools after a run of an agent with a few tools
+- Fixed: a role stopped at its agent's maxTurns says so, not CLAUDE_MAX_TURNS
+- Telegram: the live draft waits out a flood limit instead of sending a second request at once
+- Logs: one line per queued task, a failed task with its reason, a broken routine step as a warning; no bare stream errors or SQLite warning
+- Audit: `AUDIT_KEEP_DAYS` cuts the tool output and written files of older events to their first lines once a day (what ran and the tokens stay); Overview → Health shows the database size
+- Web: unsaved edits are held on the browser's back button and on closing the tab, a skill's or routine's open file included
+- Web: the chat no longer redraws every turn on each keystroke or event; the task page fetches only new events
+
 ## 1.8.2
 
 ### Patch Changes
