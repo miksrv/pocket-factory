@@ -28,7 +28,9 @@ Rollback: `git checkout v<previous>`, restore `.env.bak-*`, `docker compose up -
   the sbx app. A VPS without nested virtualization cannot run sandboxes.
 - **Docker Sandboxes**: the `.deb` asset for the distribution from
   github.com/docker/sbx-releases (`/usr/bin/sbx`, a static binary). Telemetry off:
-  `SBX_NO_TELEMETRY=1` in the user's environment and `sbx settings set diagnostics.autoUpload never`.
+  `sbx settings set telemetry.disabled true` and `sbx settings set diagnostics.autoUpload never`
+  (then `sbx daemon restart`). Never `SBX_NO_TELEMETRY`: sbx 0.57 refuses to start while it is set,
+  so remove it from `~/.profile`, `~/.bashrc`, `~/.config/environment.d` and the unit below.
 - **A Docker account**: `sbx login` (opens a browser; no sandbox is created without it).
 - **Global policy**: `sbx policy init balanced` (registries, GitHub and the AI services open, the
   rest refused and asked of the owner).
@@ -40,13 +42,16 @@ Rollback: `git checkout v<previous>`, restore `.env.bak-*`, `docker compose up -
   [Unit]
   Description=Docker Sandboxes daemon
   [Service]
-  Environment=SBX_NO_TELEMETRY=1
   ExecStart=/usr/bin/sbx daemon start
   ExecStop=/usr/bin/sbx daemon stop
   Restart=on-failure
   [Install]
   WantedBy=default.target
   ```
+
+  An sbx command run while the daemon is down starts one outside the unit, which then sees it
+  running and exits: after such a command, `systemctl --user restart sbx`. An upgrade of
+  `docker-sbx` leaves the old daemon refusing every command until it restarts (a reboot does it).
 
   `sudo loginctl enable-linger <user>`, then `systemctl --user enable --now sbx`. Not yet verified:
   whether `sbx daemon start` stays in the foreground under systemd (else `Type=forking`) and whether

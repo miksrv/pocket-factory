@@ -54,9 +54,11 @@ describe('sbx', () => {
         ).toEqual(['exec', '-i', '-t', '-w', '/w/shop', '-e', 'GH_TOKEN', '-e', 'PF_RUN', 'pf-shop', 'claude', '-p'])
     })
 
-    it('runs every command as the host user, without telemetry', () => {
+    it('runs every command as the host user, never with SBX_NO_TELEMETRY (sbx 0.57 refuses it)', () => {
         const sbx = new Sbx({ home: '/home/mik', runner: fake({}).runner })
-        expect(sbx.env({ PF_RUN: 'x' })).toMatchObject({ HOME: '/home/mik', SBX_NO_TELEMETRY: '1', PF_RUN: 'x' })
+        const env = sbx.env({ PF_RUN: 'x' })
+        expect(env).toMatchObject({ HOME: '/home/mik', PF_RUN: 'x' })
+        expect(env).not.toHaveProperty('SBX_NO_TELEMETRY')
     })
 
     it('lists sandboxes, creates one with its mounts and reads the id of a new rule', async () => {
