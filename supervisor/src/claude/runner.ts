@@ -107,6 +107,8 @@ export interface RateLimits {
 export interface RunOptions {
     prompt: string
     cwd: string
+    /** What the run is for in the log: a task's id, `probe`, `title`. */
+    label?: string
     /** Continue an existing Claude Code session instead of starting a new one. */
     resumeSessionId?: string
     model?: string
@@ -338,7 +340,9 @@ export function runClaude(options: RunOptions): RunHandle {
     if (options.strictMcp) args.push('--strict-mcp-config')
     if (options.noSessionPersistence) args.push('--no-session-persistence')
 
-    log.info(`spawn claude in ${options.cwd}${options.resumeSessionId ? ` (resume ${options.resumeSessionId})` : ''}`)
+    log.info(
+        `spawn claude${options.label ? ` for ${options.label}` : ''} in ${options.cwd}${options.resumeSessionId ? ` (resume ${options.resumeSessionId})` : ''}`
+    )
 
     const executor = options.executor ?? new LocalExecutor()
     const aborted = new AbortController()

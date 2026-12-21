@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import { AskForm } from '../components/Ask'
@@ -7,7 +7,7 @@ import { Changes } from '../components/Changes'
 import { EventFeed } from '../components/EventFeed'
 import { LoadMore } from '../components/LoadMore'
 import { Empty, ErrorBox, FilterSelect, PageHead, Stat, StatusBadge, StopButton, Tabs } from '../components/ui'
-import { api, fmt, taskDuration, type TaskStatus, taskTitle, taskTokens } from '../lib/api'
+import { api, fmt, taskDuration, type TaskEvent, type TaskStatus, taskTitle, taskTokens } from '../lib/api'
 import { useAsync } from '../lib/useAsync'
 import { useNow } from '../lib/useNow'
 import { usePaged } from '../lib/usePaged'
@@ -169,7 +169,22 @@ export function TaskPage() {
     const { id = '' } = useParams()
     // Poll while the task can still change; a finished task is read once.
     const [live, setLive] = useState(true)
-    const task = useAsync(() => api.task(id), [id], live ? 3_000 : undefined)
+    // Events are only ever added: a poll asks for the ones after the last it has and appends them.
+    const seen = useRef<{ id: string; events: TaskEvent[] }>({ id: '', events: [] })
+    const task = useAsync(
+        async () => {
+            const have = () => (seen.current.id === id ? seen.current.events : [])
+            const next = await api.task(id, have().at(-1)?.id ?? 0)
+            // A poll and a reload may ask from the same event: append only what is newer than what landed meanwhile.
+            const now = have()
+            const top = now.at(-1)?.id ?? 0
+            const events = [...now, ...next.events.filter((e) => e.id > top)]
+            seen.current = { id, events }
+            return { ...next, events }
+        },
+        [id],
+        live ? 3_000 : undefined
+    )
     const t = task.data
     const active = t?.status === 'running' || t?.status === 'queued'
     useEffect(() => setLive(!t || active), [t, active])

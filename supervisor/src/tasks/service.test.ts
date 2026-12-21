@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import type { RateLimits } from '../claude/runner.js'
 import type { Ask } from '../store/index.js'
+import { createTestApp, type TestApp } from '../test/app.js'
 import {
     askQuestions,
     claudeSlug,
@@ -116,6 +117,35 @@ describe('stopReason', () => {
         expect(stopReason({ subtype: 'error_max_turns', numTurns: 51 })).toMatch(/turn limit \(51 turns.*"continue"/)
         expect(stopReason({ subtype: 'error_during_execution', numTurns: 3 })).toBe(
             'claude stopped: error_during_execution'
+        )
+    })
+
+    it('names the agent whose maxTurns: set the limit, not CLAUDE_MAX_TURNS', () => {
+        expect(stopReason({ subtype: 'error_max_turns', numTurns: 31 }, 'researcher')).toMatch(
+            /31 turns, maxTurns of the agent researcher/
+        )
+        expect(stopReason({ subtype: 'error_max_turns', numTurns: 51 })).toMatch(/CLAUDE_MAX_TURNS/)
+    })
+})
+
+describe('the tool registry', () => {
+    let t: TestApp
+    afterEach(() => t.cleanup())
+    const remember = (tools: string[], full: boolean) =>
+        (t.ctx.tasks as unknown as { rememberTools(r: string[], f: boolean): void }).rememberTools(tools, full)
+
+    it('takes the whole toolset from a full session, and only additions from a cut-down one', () => {
+        t = createTestApp()
+        remember(['Bash', 'Read', 'Edit', 'mcp__gmail__search'], true)
+        // A five-tool agent ran: the registry keeps Bash and Edit, and learns its MCP tool.
+        remember(['Read', 'mcp__factory__delegate'], false)
+        expect(new Set(t.ctx.tasks.tools())).toEqual(
+            new Set(['Bash', 'Read', 'Edit', 'mcp__gmail__search', 'mcp__factory__delegate'])
+        )
+        // A full session drops a built-in the CLI no longer has, and keeps the MCP tools seen before.
+        remember(['Read', 'Edit'], true)
+        expect(new Set(t.ctx.tasks.tools())).toEqual(
+            new Set(['Read', 'Edit', 'mcp__gmail__search', 'mcp__factory__delegate'])
         )
     })
 })

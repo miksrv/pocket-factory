@@ -4,6 +4,7 @@ import type { Api } from 'grammy'
 
 import { createLogger } from '../logger.js'
 import type { TaskEvent } from '../store/index.js'
+import { errorText, refused, retryAfter, serverError } from './view.js'
 
 const log = createLogger('draft')
 
@@ -217,10 +218,18 @@ export class LiveDraft {
                 can_stop: true
             })
         const request: Promise<void> = send(draftText(entry.state), true)
-            .catch(() => send(draftText(entry.state, Date.now(), false), false))
-            .catch((error) =>
-                log.warn(`draft for ${taskId} failed: ${error instanceof Error ? error.message : String(error)}`)
-            )
+            // Only markup Telegram refused is worth a plain try; a flood wait or its own 5xx would refuse that too.
+            .catch((error: unknown) => {
+                if (!refused(error)) throw error
+                return send(draftText(entry.state, Date.now(), false), false)
+            })
+            .catch((error: unknown) => {
+                const wait = retryAfter(error)
+                // A draft is a glance, not a record: the next one shows the same steps. The flood wait is kept.
+                if (wait !== null) entry.lastSentAt = Date.now() + wait * 1000
+                if (wait !== null || serverError(error)) log.debug(`draft for ${taskId} skipped: ${errorText(error)}`)
+                else log.warn(`draft for ${taskId} failed: ${errorText(error)}`)
+            })
             .then(() => undefined)
             .finally(() => {
                 if (entry.inFlight === request) entry.inFlight = null

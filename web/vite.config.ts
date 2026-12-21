@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config'
 /** The supervisor's port from the root `.env` (`WEB_PORT`), so the dev proxy follows the owner's container. */
 function supervisorPort(): number {
     try {
-        const env = fs.readFileSync(path.resolve(__dirname, '..', '.env'), 'utf8')
+        const env = fs.readFileSync(path.resolve(import.meta.dirname, '..', '.env'), 'utf8')
         const m = /^WEB_PORT=(\d+)\s*$/m.exec(env)
         if (m) return Number(m[1])
     } catch {

@@ -2,8 +2,11 @@ import {
     type ClipboardEvent,
     type DragEvent,
     type FormEvent,
+    memo,
+    useCallback,
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState
 } from 'react'
@@ -261,12 +264,16 @@ function Thread({
 
     // A task row is replaced only by a newer state of itself: the POST
     // response ("queued") may arrive after the stream already said "running".
-    const mergeTask = (task: Task) =>
-        setTasks((prev) => {
-            const known = prev.get(task.id)
-            if (known && rank(known) > rank(task)) return prev
-            return new Map(prev).set(task.id, task)
-        })
+    // Stable, so the memoised turns below do not redraw for a new callback.
+    const mergeTask = useCallback(
+        (task: Task) =>
+            setTasks((prev) => {
+                const known = prev.get(task.id)
+                if (known && rank(known) > rank(task)) return prev
+                return new Map(prev).set(task.id, task)
+            }),
+        []
+    )
 
     // The thread on screen is read: when it opens, when a reply lands while
     // it is shown, and when the owner comes back to the tab. A reply that
@@ -333,7 +340,7 @@ function Thread({
             cancelled = true
             stop()
         }
-    }, [id])
+    }, [id, mergeTask])
 
     const scrollToBottom = () => {
         const el = messages.current
@@ -487,12 +494,10 @@ function Thread({
         }
     }
 
-    const byTask = new Map<string, TaskEvent[]>()
-    for (const event of events) {
-        const list = byTask.get(event.task_id)
-        if (list) list.push(event)
-        else byTask.set(event.task_id, [event])
-    }
+    // A keystroke in the composer redraws the thread's frame, never its turns: the events are grouped
+    // once per change of the list, and a task whose events did not change keeps the same array.
+    const grouped = useRef(new Map<string, TaskEvent[]>())
+    const byTask = useMemo(() => (grouped.current = groupByTask(events, grouped.current)), [events])
     return (
         <div className='thread'>
             <div className='thread-head'>
@@ -608,30 +613,14 @@ function Thread({
                         </Empty>
                     )}
                     {ordered.map((task) => (
-                        <div
+                        <Exchange
                             key={task.id}
-                            className='exchange'
-                        >
-                            <div className='msg user'>
-                                <div className='bubble'>{task.prompt}</div>
-                                <SentAttachments
-                                    conversationId={id}
-                                    attachments={task.attachments}
-                                />
-                                <div
-                                    className='meta'
-                                    title={fmt.when(task.created_at)}
-                                >
-                                    {task.source !== conversation?.channel ? `${task.source} · ` : ''}
-                                    {fmt.ago(task.created_at)}
-                                </div>
-                            </div>
-                            <AssistantTurn
-                                task={task}
-                                events={byTask.get(task.id) ?? []}
-                                onTask={mergeTask}
-                            />
-                        </div>
+                            task={task}
+                            events={byTask.get(task.id) ?? NO_EVENTS}
+                            conversationId={id}
+                            channel={conversation?.channel}
+                            onTask={mergeTask}
+                        />
                     ))}
                     {progress && (
                         <div className='routine-progress dim small'>
@@ -759,6 +748,65 @@ function Thread({
         </div>
     )
 }
+
+const NO_EVENTS: TaskEvent[] = []
+
+/**
+ * Events per task, in order. A task whose events are the same as in `prev` (same count, same last id:
+ * events are only ever appended) keeps `prev`'s array, so its memoised turn does not redraw.
+ */
+export function groupByTask(events: TaskEvent[], prev: Map<string, TaskEvent[]>): Map<string, TaskEvent[]> {
+    const next = new Map<string, TaskEvent[]>()
+    for (const event of events) {
+        const list = next.get(event.task_id)
+        if (list) list.push(event)
+        else next.set(event.task_id, [event])
+    }
+    for (const [task, list] of next) {
+        const old = prev.get(task)
+        if (old && old.length === list.length && old.at(-1)?.id === list.at(-1)?.id) next.set(task, old)
+    }
+    return next
+}
+
+/** One task of the thread: the owner's message and the agent's turn. Redrawn only when its task or events change. */
+const Exchange = memo(function Exchange({
+    task,
+    events,
+    conversationId,
+    channel,
+    onTask
+}: {
+    task: Task
+    events: TaskEvent[]
+    conversationId: string
+    channel: string | undefined
+    onTask: (task: Task) => void
+}) {
+    return (
+        <div className='exchange'>
+            <div className='msg user'>
+                <div className='bubble'>{task.prompt}</div>
+                <SentAttachments
+                    conversationId={conversationId}
+                    attachments={task.attachments}
+                />
+                <div
+                    className='meta'
+                    title={fmt.when(task.created_at)}
+                >
+                    {task.source !== channel ? `${task.source} · ` : ''}
+                    {fmt.ago(task.created_at)}
+                </div>
+            </div>
+            <AssistantTurn
+                task={task}
+                events={events}
+                onTask={onTask}
+            />
+        </div>
+    )
+})
 
 /** The routine a conversation is the thread of (its name), or null for the owner's own conversations. */
 const routineOf = (conversation: Conversation | null): string | null =>

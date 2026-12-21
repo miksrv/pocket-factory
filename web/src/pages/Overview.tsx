@@ -218,6 +218,13 @@ export function OverviewPage() {
                                 d.sandboxes.docker_login !== false
                             )}
                         />
+                        {/* Amber: the Audit log keeps everything and the file is past half a gigabyte. */}
+                        <Check
+                            ok={Boolean(d && (d.storage.audit_keep_days > 0 || d.storage.db_bytes < DB_WARN_BYTES))}
+                            label='Database'
+                            detail={storageDetail(d?.storage)}
+                            warn
+                        />
                         {/* Red: a server that failed to start. Unauthorized connectors are the normal state of the ones not in use. */}
                         <Check
                             ok={Boolean(d && !d.mcp.failed.length)}
@@ -348,7 +355,19 @@ function ModelTokens({ usage }: { usage: { tokens_today: number; tokens_total: n
 }
 
 /** The number of <Check> rows in the Health card; the MCP card shows as many servers. */
-const HEALTH_ROWS = 9
+const HEALTH_ROWS = 10
+
+/** Past this, a database that keeps every tool output is worth a look (AUDIT_KEEP_DAYS). */
+const DB_WARN_BYTES = 512 * 1024 * 1024
+
+function storageDetail(storage: Status['storage'] | undefined): string {
+    if (!storage) return '…'
+    const mb = storage.db_bytes / 1048576
+    const size = mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
+    return storage.audit_keep_days > 0
+        ? `${size} · tool output kept whole ${storage.audit_keep_days} days`
+        : `${size} · the Audit log keeps everything (AUDIT_KEEP_DAYS)`
+}
 
 /** The servers the agents can use right now: those the CLI last reported as connected. The rest live in Settings → MCP. */
 function McpConnected({ servers }: { servers: McpEntry[] | undefined }) {

@@ -90,6 +90,38 @@ describe('a task run', () => {
         expect(store.getTask(id)).toMatchObject({ status: 'done', result: 'Got {"First?":"yes","Second?":"no"}' })
     })
 
+    /** A routine's run that asks two questions; its questions are answered for the owner after 150 ms, unless it loops. */
+    const askingRun = async (loop: boolean) => {
+        t = createTestApp({ claude: CLAUDE, config: (c) => (c.routines.askTimeoutMs = 150) })
+        const { tasks, store, catalog } = t.ctx
+        catalog.save('routines', 'bugs', {
+            frontmatter: { steps: [{ run: 'true' }], triggers: loop ? [{ loop: true }] : [] },
+            body: ''
+        })
+        const id = tasks.submit(tasks.newConversation('web', 'schedule:bugs').id, 'routine', 'two questions', {
+            schedule: 'bugs'
+        }).id
+        await until(() => store.getTask(id)?.ask?.request_id === 'r1')
+        await new Promise((r) => setTimeout(r, 500))
+        return id
+    }
+
+    it("answers a scheduled routine's question for the owner after the timeout", async () => {
+        const id = await askingRun(false)
+        await until(ended(id))
+        expect(t.ctx.store.getTask(id)!.result).toMatch(/no answer from the owner/)
+    })
+
+    it("lets a looping routine's question wait for the owner however long", async () => {
+        const id = await askingRun(true)
+        const { tasks, store } = t.ctx
+        expect(store.getTask(id)).toMatchObject({ status: 'running', ask: { request_id: 'r1' } })
+        tasks.answer(id, { answers: { 'First?': 'yes' } })
+        tasks.answer(id, { answers: { 'Second?': 'no' } })
+        await until(ended(id))
+        expect(store.getTask(id)!.result).toBe('Got {"First?":"yes","Second?":"no"}')
+    })
+
     it('starts afresh only when the CLI says the session is gone', async () => {
         t = createTestApp({ claude: CLAUDE })
         const { tasks, store } = t.ctx

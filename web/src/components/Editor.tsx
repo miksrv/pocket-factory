@@ -2,7 +2,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
 
 import { api, type CatalogEntry, fmt, type Kind } from '../lib/api'
-import { setUnsaved, useLeaveGuard } from '../lib/unsaved'
+import { proceed, useLeaveGuard, useUnsaved } from '../lib/unsaved'
 import { useAsync } from '../lib/useAsync'
 import { useConfirm } from './Modal'
 import { ExportButton, ImportButton } from './Sharing'
@@ -80,10 +80,7 @@ export function Editor({
     // Bumped to reload a file from disk into a fresh form (after a save conflict).
     const [version, setVersion] = useState(0)
     const { leave, guard } = useLeaveGuard()
-    useEffect(() => {
-        setUnsaved(dirty)
-        return () => setUnsaved(false)
-    }, [dirty])
+    useUnsaved(dirty)
 
     const creating = name === 'new'
     const selected = list.data?.find((e) => e.name === name)
@@ -185,12 +182,13 @@ export function Editor({
                         onSaved={(saved) => {
                             showToast(`Saved ${kind}/${saved.name}`)
                             list.reload()
-                            void navigate(`/${kind}/${saved.name}`)
+                            // Saved: nothing is lost, even though the form still counts as edited for a moment.
+                            proceed(() => void navigate(`/${kind}/${saved.name}`))
                         }}
                         onDeleted={() => {
                             showToast('Deleted')
                             list.reload()
-                            void navigate(backTo?.to ?? `/${kind}`)
+                            proceed(() => void navigate(backTo?.to ?? `/${kind}`))
                         }}
                     />
                 ) : (
@@ -285,14 +283,6 @@ function Form({
         onDirty(dirty)
         return () => onDirty(false)
     }, [dirty, onDirty])
-
-    useEffect(() => {
-        const warn = (e: BeforeUnloadEvent) => {
-            if (dirty) e.preventDefault()
-        }
-        window.addEventListener('beforeunload', warn)
-        return () => window.removeEventListener('beforeunload', warn)
-    }, [dirty])
 
     // The textarea's basis is its content height; flex-grow fills the rest of
     // the pane when the text is short, and the pane scrolls when it is long.

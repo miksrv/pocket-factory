@@ -12,7 +12,7 @@ import { Providers } from './files/providers.js'
 import { createLogger, setLogLevel } from './logger.js'
 import { Presets } from './presets/index.js'
 import { Routines } from './routines/service.js'
-import { handOffProjects } from './routines/spec.js'
+import { handOffProjects, runsInLoop } from './routines/spec.js'
 import { type Executor, LocalExecutor, SbxExecutor } from './sandbox/executor.js'
 import { SandboxManager } from './sandbox/manager.js'
 import { addProjectNetwork, sandboxNetwork } from './sandbox/network.js'
@@ -22,6 +22,7 @@ import { migrateEnvKeys, Vault } from './secrets/vault.js'
 import { Transcripts } from './sessions/transcripts.js'
 import { openDatabase } from './store/db.js'
 import { Store } from './store/index.js'
+import { startAuditRetention } from './store/retention.js'
 import { TaskService, type Workspace } from './tasks/service.js'
 import { VERSION } from './version.js'
 import { WebAuth } from './web/auth.js'
@@ -139,7 +140,9 @@ async function main(): Promise<void> {
         },
         // A routine's `hand_off:`: the projects its runs may open a chat in.
         handOffProjects: (routine) =>
-            catalog.exists('routines', routine) ? handOffProjects(catalog.get('routines', routine).frontmatter) : []
+            catalog.exists('routines', routine) ? handOffProjects(catalog.get('routines', routine).frontmatter) : [],
+        routineLoops: (routine) =>
+            catalog.exists('routines', routine) && runsInLoop(catalog.get('routines', routine).frontmatter)
     }
     // Secrets and variables set in the UI (Settings → Secrets and variables): scoped into runs, masked in the store.
     const vault = new Vault(config.paths.vaultFile, () => providers.tokenVars())
@@ -220,8 +223,11 @@ async function main(): Promise<void> {
     sandboxes.start()
     previews.start()
 
+    const stopRetention = startAuditRetention(store, config.auditKeepDays)
+
     const shutdown = (signal: string) => {
         log.info(`${signal} received, stopping`)
+        stopRetention()
         routines.stop()
         auth.stop()
         sandboxes.stop()

@@ -104,7 +104,8 @@ describe('loadConfig', () => {
             maxConcurrentSessions: 2,
             logLevel: 'info',
             timezone: 'UTC',
-            routines: { softStop: 0.85, lateMinutes: 5, askTimeoutMs: 120 * 60_000 }
+            routines: { softStop: 0.85, lateMinutes: 5, askTimeoutMs: 120 * 60_000 },
+            auditKeepDays: 0
         })
     })
 

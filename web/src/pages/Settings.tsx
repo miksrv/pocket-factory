@@ -13,7 +13,7 @@ import { Button, Empty, ErrorBox, PageHead, useToast } from '../components/ui'
 import { type McpEntry, type McpOverview, type McpServerConfig } from '../lib/api'
 import { api } from '../lib/api'
 import { onThemeChange, setTheme, THEME_CHOICES, themeChoice } from '../lib/theme'
-import { setUnsaved } from '../lib/unsaved'
+import { useUnsaved } from '../lib/unsaved'
 import { useAsync } from '../lib/useAsync'
 
 export function SettingsPage() {
@@ -406,10 +406,7 @@ function McpEditor({
     const [toast, showToast] = useToast()
     const dirty = JSON.stringify(servers) !== seed
 
-    useEffect(() => {
-        setUnsaved(dirty)
-        return () => setUnsaved(false)
-    }, [dirty])
+    useUnsaved(dirty)
 
     // A poll (or the reload after a save) brings the file as it is on disk — possibly changed by an
     // agent. An untouched form follows it; a form with edits keeps them.

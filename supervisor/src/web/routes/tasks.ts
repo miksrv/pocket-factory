@@ -20,13 +20,15 @@ export function taskRoutes(): Hono<Env> {
 
     app.get('/projects', (c) => c.json(c.get('app').store.taskProjects()))
 
+    /** A task with its events; `?after=<event id>` sends only the newer ones (the task page's poll). */
     app.get('/:id', (c) => {
         const { store } = c.get('app')
         const task = store.getTask(c.req.param('id'))
         if (!task) return c.json({ error: 'task not found' }, 404)
+        const after = Math.max(0, Math.floor(Number(c.req.query('after') ?? 0)) || 0)
         return c.json({
             ...task,
-            events: store.listEvents(task.id),
+            events: store.listEvents(task.id, after),
             conversation: store.getConversation(task.conversation_id),
             // The roles this task's orchestrator delegated (`delegate`), each a task of its own.
             children: store.childTasks(task.id)

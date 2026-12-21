@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { api, ApiError, fmt, type FolderFile, type FolderKind } from '../lib/api'
+import { useUnsaved } from '../lib/unsaved'
 import { useAsync } from '../lib/useAsync'
 import { CodeEditor } from './CodeEditor'
 import { Icon } from './Icon'
@@ -305,6 +306,8 @@ export function FileEditor({
     const loaded = content.data?.text ?? ''
     const shown = text ?? loaded
     const dirty = text !== null && text !== loaded
+    // Leaving the page (or closing the tab) with an edited file asks, like a form with edits.
+    useUnsaved(dirty)
     useEffect(() => {
         onDirty?.(dirty)
         return () => onDirty?.(false)

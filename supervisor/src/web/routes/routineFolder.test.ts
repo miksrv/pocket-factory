@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createTestApp, json, type TestApp } from '../../test/app.js'
 
@@ -97,6 +97,10 @@ describe('routine folders and secrets', () => {
     })
 
     it('describes a step by its script header and says which of its variables a run gets', async () => {
+        // The owner's shell may export a Trac login (the trac plugin's): this test is about the vault, not .env.
+        vi.stubEnv('TRAC_USER', undefined)
+        vi.stubEnv('TRAC_PASSWORD', undefined)
+        vi.stubEnv('TRAC_COOKIE', undefined)
         flat(
             'geo',
             '  - name: GSC\n    run: \'"${ROUTINE_DIR}/scripts/gsc.sh"\'\n  - trac:\n      url: https://trac.example/query?status=new'

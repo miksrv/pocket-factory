@@ -506,6 +506,9 @@ describe('Store', () => {
         })
 
         it('signs out everywhere, or everywhere but one', () => {
+            // On the test's clock: by the real one the sessions expired in December 2026.
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(T0)
             for (const id of ['a', 'b', 'c']) store.createWebSession(id, at(100_000), null, null)
             expect(store.deleteWebSessions('b')).toBe(2)
             expect(store.listWebSessions().map((s) => s.id)).toEqual(['b'])

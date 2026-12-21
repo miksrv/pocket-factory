@@ -72,6 +72,8 @@ export interface Workspace {
     projectProviders: (slug: string) => string[] | null
     /** The projects a routine's runs may hand work to (`hand_off:` in its file); empty = none. */
     handOffProjects: (routine: string) => string[]
+    /** The routine runs in a loop: its runs' questions wait for the owner instead of being answered after a while. */
+    routineLoops?: (routine: string) => boolean
 }
 
 /** A role that runs on another provider, as its agent file describes it. */
@@ -324,12 +326,25 @@ export function cutOffNote(result: Pick<RunResult, 'openAgentsAtResult' | 'stopp
     return ''
 }
 
-/** Why a run ended in an error result that carries no text of its own (max turns, execution errors). */
-export function stopReason(result: Pick<RunResult, 'subtype' | 'numTurns'>): string {
+/**
+ * Why a run ended in an error result that carries no text of its own (max turns, execution errors).
+ * `agent` names the agent whose `maxTurns:` set the limit; none = CLAUDE_MAX_TURNS.
+ */
+export function stopReason(result: Pick<RunResult, 'subtype' | 'numTurns'>, agent?: string): string {
     if (result.subtype === 'error_max_turns')
-        return `Stopped at the turn limit (${result.numTurns} turns, CLAUDE_MAX_TURNS). The session is kept: say "continue" to go on.`
+        return `Stopped at the turn limit (${result.numTurns} turns, ${agent ? `maxTurns of the agent ${agent}` : 'CLAUDE_MAX_TURNS'}). The session is kept: say "continue" to go on.`
     return `claude stopped: ${result.subtype}`
 }
+
+/** Text on one line (a log line stays a line), cut at `max` characters. */
+const oneLine = (text: string, max: number): string => {
+    const flat = text.replace(/\s+/g, ' ').trim()
+    return flat.length > max ? `${flat.slice(0, max)}…` : flat
+}
+
+/** Names for a log line: the first few and how many more. */
+const list = (names: string[]): string =>
+    names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', ')
 
 /**
  * Which workspace a tool call touches: the first workspace directory name
@@ -1023,9 +1038,9 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
             if ((source === 'web' || source === 'telegram') && !provider && this.config.claude.chatTitles)
                 this.nameConversation(conversationId, prompt, first)
         }
-        log.info(
-            `queued ${task.id} (${source}): ${task.prompt.slice(0, 80)}${task.prompt.length > 80 ? '…' : ''}${attachments.length ? ` +${attachments.length} file(s)` : ''}`
-        )
+        // One line: a routine's prompt is its frame (the same every run), the owner's the start of what they wrote.
+        const what = options.schedule ? `routine ${options.schedule}` : oneLine(task.prompt, 80)
+        log.info(`queued ${task.id} (${source}): ${what}${attachments.length ? ` +${attachments.length} file(s)` : ''}`)
         this.emit('task', task)
         queueMicrotask(() => this.tick())
         return task
@@ -1170,12 +1185,16 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
      * session slot for days because nobody answered: after
      * `SCHEDULES_ASK_TIMEOUT_MIN` a permission is denied and a question gets
      * "no answer", and the agent decides by the file's instructions.
+     * A routine in a loop is the exception (owner's rule, 1.9.0): its run, and a chat it handed work
+     * to, waits for the answer however long; meanwhile the loop starts nothing, and the answer, hours
+     * later, carries the run on.
      * A delegated role (`role`) has nobody to ask at all (its conversation is hidden, Telegram
      * never hears of it, and its parent waits): its question is answered at once.
      */
     private answerLater(taskId: string, ask: Ask, role = false): void {
         const ms = role ? 0 : this.config.routines.askTimeoutMs
         if (!role && ms <= 0) return
+        if (!role && this.loopRun(taskId)) return
         const minutes = Math.round(ms / 60_000)
         const timer = setTimeout(() => {
             const task = this.store.getTask(taskId)
@@ -1216,6 +1235,14 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
             }
         }, ms)
         timer.unref()
+    }
+
+    /** The task is a run of a routine in a loop, or a chat such a run handed work to. */
+    private loopRun(taskId: string): boolean {
+        const task = this.store.getTask(taskId)
+        const handedBy = task?.handed_by ? this.store.getTask(task.handed_by) : undefined
+        const routine = task?.schedule ?? handedBy?.schedule
+        return Boolean(routine && this.workspace.routineLoops?.(routine))
     }
 
     /** Whether a task submitted now waits: this conversation is busy or queued, or every session slot is taken. */
@@ -1302,6 +1329,7 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
         if (this.probe) return this.probe
         log.info('probing subscription limits')
         const handle = runClaude({
+            label: 'the limits probe',
             prompt: 'Reply with exactly: OK',
             cwd: this.config.paths.workspacesRoot,
             model: 'haiku',
@@ -1314,7 +1342,7 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
             mcpConfig: [this.mcpConfigFile()].filter((c): c is string => Boolean(c)),
             onEvent: (event) => {
                 if (event.type === 'init') {
-                    this.rememberTools(event.tools)
+                    this.rememberTools(event.tools, true)
                     this.rememberVersion(event.version)
                     this.rememberAgents(event.agents)
                     this.rememberMcp('.', event.mcpServers)
@@ -1343,6 +1371,7 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
         this.naming = this.naming.then(async () => {
             try {
                 const handle = runClaude({
+                    label: 'a chat title',
                     prompt: `<message>\n${prompt.slice(0, TITLE_INPUT_MAX)}\n</message>`,
                     cwd: this.config.paths.workspacesRoot,
                     model: 'haiku',
@@ -2124,16 +2153,25 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
         if (version && version !== this.cliVersion()) this.store.setMeta('claude.version', version)
     }
 
-    private rememberTools(reported: string[]): void {
+    /**
+     * The tools a session's init listed, into the registry the agent form picks from. Only a session
+     * with the CLI's whole toolset (`full`: the probe) says what the CLI has; a task's session may be
+     * cut down (an agent's `tools:`, light mode) and only adds what it saw, so the registry no longer
+     * loses Bash and Edit whenever a five-tool agent ran last.
+     */
+    private rememberTools(reported: string[], full: boolean): void {
         const known = this.tools()
         // The init event may come before the claude.ai connectors have connected, listing none of
         // their tools: keep the MCP tools seen earlier rather than forgetting them on such a start.
-        const tools = [...reported, ...known.filter((t) => t.startsWith('mcp__') && !reported.includes(t))]
-        if (known.length === tools.length && known.every((t, i) => t === tools[i])) return
+        const kept = known.filter((t) => !reported.includes(t) && (!full || t.startsWith('mcp__')))
+        const tools = [...reported, ...kept]
+        const same = new Set(known)
+        if (known.length === tools.length && tools.every((t) => same.has(t))) return
         this.store.setMeta('claude.tools', tools)
-        // The session's own count first: the registry also keeps what other sessions had (a role sees far less).
+        const added = tools.filter((t) => !same.has(t))
+        const gone = known.filter((t) => !tools.includes(t))
         log.info(
-            `claude tools: ${reported.length} in this session (${reported.slice(0, 6).join(', ')}…), ${tools.length} known`
+            `claude tools: ${tools.length} known${added.length ? `, new: ${list(added)}` : ''}${gone.length ? `, gone: ${list(gone)}` : ''}`
         )
     }
 
@@ -2412,6 +2450,7 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
         let progressAt = 0
 
         const handle = runClaude({
+            label: task.id,
             // The paths of the files sent with the message follow the owner's text; the task row keeps the text alone.
             prompt:
                 task.prompt +
@@ -2449,7 +2488,7 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
                 sawOutput = true
                 const origin = { agent: event.agent, parent_tool_use_id: event.parentToolUseId }
                 if (event.type === 'init') {
-                    this.rememberTools(event.tools)
+                    this.rememberTools(event.tools, false)
                     this.rememberVersion(event.version)
                     this.rememberAgents(event.agents)
                     // A provider's servers are its own in the registry, not the factory's mcp.json.
@@ -2592,7 +2631,11 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
                 session_id: result.sessionId || conversation.session_id,
                 result: cutOff ? `${result.text}\n\n${cutOff}` : result.text,
                 // Error results (max turns, budget, execution errors) often carry no text: name the reason.
-                error: result.isError ? (typeof waits === 'string' ? waits : result.text || stopReason(result)) : null,
+                error: result.isError
+                    ? typeof waits === 'string'
+                        ? waits
+                        : result.text || stopReason(result, agentFile?.maxTurns ? task.agent! : undefined)
+                    : null,
                 num_turns: result.numTurns,
                 cost_usd: result.costUsd,
                 // Wall clock: the result's duration stops at the orchestrator's last turn, before background sub-agents end.
@@ -2774,9 +2817,10 @@ export class TaskService extends EventEmitter<TaskServiceEvents> {
                 duration_ms: task.duration_ms
             })
         )
-        log.info(
-            `${task.status} ${task.id}: ${task.num_turns} turns · ${fmtTokens(tokens - task.cache_read_tokens)} tokens · ${Math.round(task.duration_ms / 1000)}s`
-        )
+        const summary = `${task.status} ${task.id}: ${task.num_turns} turns · ${fmtTokens(tokens - task.cache_read_tokens)} tokens · ${Math.round(task.duration_ms / 1000)}s`
+        // A failure says why in the log too: the task page is not where a log reader looks.
+        if (task.status === 'failed') log.warn(`${summary} — ${oneLine(task.error ?? 'no reason given', 200)}`)
+        else log.info(summary)
         this.emit('task', task)
     }
 }

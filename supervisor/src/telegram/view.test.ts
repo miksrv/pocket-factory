@@ -1,6 +1,7 @@
-import type { Bot } from 'grammy'
+import type { Api, Bot } from 'grammy'
 import { describe, expect, it, vi } from 'vitest'
 
+import { LiveDraft } from './draft.js'
 import {
     buttonBaseUrl,
     editView,
@@ -11,7 +12,8 @@ import {
     row,
     sendView,
     text,
-    type View
+    type View,
+    withRetry
 } from './view.js'
 
 const view: View = [
@@ -163,5 +165,50 @@ describe('sendView and editView', () => {
         const same = fakeBot('ok')
         same.editMessageText.mockRejectedValue(new Error('Bad Request: message is not modified'))
         await expect(editView(same.bot, 42, 7, view)).resolves.toBeUndefined()
+    })
+})
+
+describe('withRetry', () => {
+    const badGateway = Object.assign(new Error('Bad Gateway'), { error_code: 502 })
+
+    it("tries an edit again after Telegram's own 5xx, but not a send", async () => {
+        vi.useFakeTimers()
+        const edit = vi.fn().mockRejectedValueOnce(badGateway).mockResolvedValue('ok')
+        const done = withRetry(edit, true)
+        await vi.advanceTimersByTimeAsync(2000)
+        await expect(done).resolves.toBe('ok')
+        expect(edit).toHaveBeenCalledTimes(2)
+
+        const send = vi.fn().mockRejectedValue(badGateway)
+        await expect(withRetry(send)).rejects.toBe(badGateway)
+        expect(send).toHaveBeenCalledTimes(1)
+        vi.useRealTimers()
+    })
+})
+
+describe('the draft on a failure', () => {
+    it('does not retry in plain text after a flood wait or a 5xx, and waits the flood out', async () => {
+        vi.useFakeTimers()
+        const flood = Object.assign(new Error('Too Many Requests'), { error_code: 429, parameters: { retry_after: 5 } })
+        const sendMessageDraft = vi.fn().mockRejectedValueOnce(flood).mockResolvedValue(true)
+        const draft = new LiveDraft({ sendMessageDraft } as unknown as Api, () => undefined)
+        draft.start('t1', 42, { title: 'x', head: '▶️', startedAt: Date.now(), waiting: null, steps: 0, step: null })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(sendMessageDraft).toHaveBeenCalledTimes(1)
+        draft.event({
+            id: 1,
+            task_id: 't1',
+            ts: '',
+            type: 'tool_use',
+            payload: { name: 'Bash', input: {} },
+            agent: null,
+            parent_tool_use_id: null
+        })
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(sendMessageDraft).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(4000)
+        expect(sendMessageDraft).toHaveBeenCalledTimes(2)
+        await draft.end('t1')
+        vi.useRealTimers()
     })
 })

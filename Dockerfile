@@ -72,4 +72,5 @@ USER node
 EXPOSE 8080
 
 ENTRYPOINT ["entrypoint.sh"]
-CMD ["node", "supervisor/dist/index.js"]
+# node:sqlite is still "experimental" on Node 22: its warning on every start says nothing new.
+CMD ["node", "--disable-warning=ExperimentalWarning", "supervisor/dist/index.js"]

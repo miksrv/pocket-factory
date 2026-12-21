@@ -238,8 +238,8 @@ export interface RoutineRun {
     id: number
     schedule: string
     fired_at: string
-    /** Which trigger fired: a schedule, or the owner's Run now; `poll` in rows of 1.5.0, `cron` before. */
-    trigger: 'schedule' | 'poll' | 'manual' | 'cron'
+    /** Which trigger fired: a schedule, the loop (1.9.0), or the owner's Run now; `poll` in rows of 1.5.0, `cron` before. */
+    trigger: 'schedule' | 'loop' | 'poll' | 'manual' | 'cron'
     /** `done`: a pipeline without an agent ran its steps to the end (1.6.0). `running`: its steps are running now. */
     status: 'running' | 'queued' | 'empty' | 'skipped' | 'error' | 'missed' | 'done'
     note: string | null
@@ -250,6 +250,8 @@ export interface RoutineRun {
     steps: RoutineStepResult[] | null
     /** How the task ended (or where it is), when the run queued one. */
     task_status: TaskStatus | null
+    /** When that task ended (a loop counts its pause from there). */
+    task_finished_at?: string | null
 }
 
 /** One step of a run, as the run list shows it (the shape of `StepResult` in routines/steps.ts). */
@@ -265,6 +267,24 @@ export interface RoutineStepResult {
     continued?: boolean
     skipped?: boolean
     running?: boolean
+}
+
+/** What an old event keeps of a long string: its head, marked. */
+const TRIM_KEEP = 300
+const TRIM_MARK = '… (trimmed: older than AUDIT_KEEP_DAYS)'
+
+const cut = (value: unknown, keep: number): unknown =>
+    typeof value === 'string' && value.length > keep + TRIM_MARK.length ? `${value.slice(0, keep)}${TRIM_MARK}` : value
+
+/** A tool call's long input strings and a tool result's text, cut to their head (`trimEvents`). */
+export function trimPayload(type: string, payload: Record<string, unknown>, keep = TRIM_KEEP): Record<string, unknown> {
+    if (type === 'tool_result') return { ...payload, text: cut(payload.text, keep) }
+    const input = payload.input
+    if (type !== 'tool_use' || !input || typeof input !== 'object' || Array.isArray(input)) return payload
+    return {
+        ...payload,
+        input: Object.fromEntries(Object.entries(input as Record<string, unknown>).map(([k, v]) => [k, cut(v, keep)]))
+    }
 }
 
 /** Runs kept per routine; older firings are pruned on insert. */
@@ -385,7 +405,7 @@ const EVENT_AGENT = 'COALESCE(e.agent, t.agent)'
 const LLM_FRESH_TOKENS = `json_extract(e.payload, '$.tokens') - COALESCE(json_extract(e.payload, '$.cacheReadTokens'), 0)`
 const CONVERSATION = `c.*, ${UNREAD} AS unread, ${NEEDS_REPLY} AS needs_reply, ${ACTIVE} AS active FROM conversations c`
 /** A routine run with the status of the task it queued, if any. */
-const ROUTINE_RUN = `r.*, t.status AS task_status FROM schedule_runs r LEFT JOIN tasks t ON t.id = r.task_id`
+const ROUTINE_RUN = `r.*, t.status AS task_status, t.finished_at AS task_finished_at FROM schedule_runs r LEFT JOIN tasks t ON t.id = r.task_id`
 
 type RoutineRunRow = Omit<RoutineRun, 'steps'> & { steps: string | null }
 
@@ -1179,6 +1199,57 @@ export class Store {
     }
 
     // ---- task events ------------------------------------------------------
+
+    /**
+     * The Audit log's detail past its age (`AUDIT_KEEP_DAYS`): a tool's output and the long strings of
+     * its input (a whole file in Write, an Edit's text) are cut to their head. The rows stay, so the log
+     * still says which tool touched which file, and the counts and the token stats (`llm` events, small)
+     * are as they were. Returns the events cut and the bytes saved.
+     */
+    trimEvents(before: string, keep = TRIM_KEEP): { events: number; bytes: number } {
+        const rows = this.db
+            .prepare(
+                `SELECT id, type, payload FROM task_events
+                 WHERE ts < ? AND type IN ('tool_use', 'tool_result') AND LENGTH(payload) > ?`
+            )
+            .all(before, keep * 2) as Array<{ id: number; type: string; payload: string }>
+        const update = this.db.prepare('UPDATE task_events SET payload = ? WHERE id = ?')
+        let events = 0
+        let bytes = 0
+        this.db.exec('BEGIN')
+        try {
+            for (const row of rows) {
+                let payload: Record<string, unknown>
+                try {
+                    payload = JSON.parse(row.payload) as Record<string, unknown>
+                } catch {
+                    continue
+                }
+                const next = JSON.stringify(trimPayload(row.type, payload, keep))
+                if (next.length >= row.payload.length) continue
+                update.run(next, row.id)
+                events++
+                bytes += row.payload.length - next.length
+            }
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            throw error
+        }
+        return { events, bytes }
+    }
+
+    /** Space the file gives back only with a VACUUM: worth one when a fifth of it is free pages. */
+    compactIfSparse(): boolean {
+        const pages = (this.db.prepare('PRAGMA page_count').get() as { page_count: number }).page_count
+        const free = (this.db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count
+        if (!pages || free / pages < 0.2) {
+            this.db.exec('PRAGMA optimize')
+            return false
+        }
+        this.db.exec('VACUUM')
+        return true
+    }
 
     addEvent(
         taskId: string,

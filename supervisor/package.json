@@ -1,6 +1,6 @@
 {
     "name": "@pocket-factory/supervisor",
-    "version": "1.8.2",
+    "version": "1.9.0",
     "private": true,
     "type": "module",
     "main": "dist/index.js",
@@ -11,14 +11,14 @@
         "test": "yarn run -T vitest run"
     },
     "dependencies": {
-        "@hono/node-server": "^2.1.5",
-        "grammy": "^1.46.0",
-        "hono": "^4.13.14",
+        "@hono/node-server": "^2.1.13",
+        "grammy": "^1.48.0",
+        "hono": "^5.0.4",
         "yaml": "^2.9.1"
     },
     "devDependencies": {
-        "@types/node": "^22.20.5",
-        "tsx": "^4.23.15",
-        "typescript": "^5.9.0"
+        "@types/node": "^22.20.8",
+        "tsx": "^4.23.16",
+        "typescript": "^6.0.3"
     }
 }

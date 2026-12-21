@@ -5,6 +5,7 @@ import { Hono } from 'hono'
 import { fetchError, fetchRetrying, missingKey } from '../files/providers.js'
 import { createLogger } from '../logger.js'
 import type { Env } from '../web/context.js'
+import { messagesErrorFrame, relay } from './relay.js'
 import {
     type AnthropicRequest,
     estimateTokens,
@@ -141,12 +142,18 @@ export function gatewayRoutes(): Hono<Env> {
             tasks.noteProvider(name, true)
             if (provider.kind === 'anthropic') {
                 // As it came: the body stream, the content type, nothing else of the upstream's headers.
-                return new Response(upstream.body, {
+                const type = upstream.headers.get('content-type') ?? 'application/json'
+                const body = relay(upstream.body, {
+                    clientGone: () => c.req.raw.signal.aborted,
+                    onError: (message) => {
+                        tasks.noteProvider(name, false, `stream cut: ${message}`)
+                        log.warn(`${name}: the answer's stream broke: ${message}`)
+                    },
+                    tail: type.includes('event-stream') ? (m) => messagesErrorFrame(`${name}: ${m}`) : undefined
+                })
+                return new Response(body, {
                     status: upstream.status,
-                    headers: {
-                        'content-type': upstream.headers.get('content-type') ?? 'application/json',
-                        'cache-control': 'no-store'
-                    }
+                    headers: { 'content-type': type, 'cache-control': 'no-store' }
                 })
             }
             if (!body.stream) {
@@ -158,6 +165,8 @@ export function gatewayRoutes(): Hono<Env> {
                 headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }
             })
         } catch (error) {
+            // The CLI hung up first (its task stopped or ended): the provider did nothing wrong.
+            if (c.req.raw.signal.aborted) return new Response(null, { status: 499 })
             const message = fetchError(error)
             tasks.noteProvider(name, false, message)
             log.warn(`${name}: ${message}`)
@@ -210,9 +219,15 @@ export function gatewayRoutes(): Hono<Env> {
                 const v = upstream.headers.get(h)
                 if (v) headers.set(h, v)
             }
-            return new Response(upstream.body, { status: upstream.status, headers })
+            // The CLI closes its MCP streams when its run ends: that cut is the normal end, not an error.
+            const stream = relay(upstream.body, {
+                clientGone: () => c.req.raw.signal.aborted,
+                onError: (message) => log.warn(`${name}/${server.name}: the MCP stream broke: ${message}`)
+            })
+            return new Response(stream, { status: upstream.status, headers })
         } catch (error) {
             clearTimeout(timer)
+            if (c.req.raw.signal.aborted) return new Response(null, { status: 499 })
             const message = fetchError(error)
             tasks.noteProvider(name, false, `MCP ${server.name}: ${message}`)
             log.warn(`${name}/${server.name}: ${message}`)

@@ -3,9 +3,10 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { RoutineRun } from '../store/index.js'
 import { createTestApp, type TestApp } from '../test/app.js'
 import { parseCron } from './cron.js'
-import { buildPrompt, conversationKey, underHeading } from './service.js'
+import { buildPrompt, conversationKey, type Firing, loopNext, underHeading } from './service.js'
 import type { Item } from './sources.js'
 import type { AgentStep, RoutineSpec, Step, Trigger } from './spec.js'
 
@@ -40,6 +41,7 @@ const spec = (over: Partial<RoutineSpec> = {}, steps: Step[] = []): RoutineSpec 
     return {
         name: 'nightly',
         triggers: [schedule],
+        loop: null,
         enabled: true,
         project: null,
         hosts: [],
@@ -672,6 +674,127 @@ describe('the ticker', () => {
         expect(missed()[0].note).toBe(
             'missed 7 firings between 2026-09-30 08:00 and 2026-10-06 08:00 (and anything older than a week): the factory was off, nothing was run'
         )
+    })
+})
+
+describe('a routine in a loop', () => {
+    const loop = { pause_min: 2, idle_min: 60 }
+    const at = (iso: string) => Date.parse(iso)
+    const row = (patch: Partial<RoutineRun>): RoutineRun => ({
+        id: 1,
+        schedule: 'watch',
+        fired_at: '2026-10-06T10:00:00.000Z',
+        trigger: 'loop',
+        status: 'queued',
+        note: null,
+        items: 1,
+        task_id: 't1',
+        duration_ms: 30_000,
+        steps: null,
+        task_status: 'done',
+        task_finished_at: '2026-10-06T10:20:00.000Z',
+        ...patch
+    })
+
+    it('waits while the run goes on: its steps or its task', () => {
+        expect(loopNext(row({ status: 'running' }), loop)).toBeNull()
+        expect(loopNext(row({ task_status: 'running' }), loop)).toBeNull()
+        expect(loopNext(row({ task_status: 'queued' }), loop)).toBeNull()
+    })
+
+    it('follows a run that did its work after the pause, counted from its end', () => {
+        expect(loopNext(row({}), loop)).toBe(at('2026-10-06T10:22:00Z'))
+        expect(loopNext(row({ status: 'done', task_id: null, task_status: null }), loop)).toBe(
+            at('2026-10-06T10:02:30Z')
+        )
+    })
+
+    it('sleeps after nothing to do, a failure, a stopped task or an error', () => {
+        expect(loopNext(row({ status: 'empty', task_id: null, task_status: null }), loop)).toBe(
+            at('2026-10-06T11:00:30Z')
+        )
+        expect(loopNext(row({ status: 'error', task_id: null, task_status: null }), loop)).toBe(
+            at('2026-10-06T11:00:30Z')
+        )
+        expect(loopNext(row({ task_status: 'failed' }), loop)).toBe(at('2026-10-06T11:20:00Z'))
+        expect(loopNext(row({ task_status: 'cancelled' }), loop)).toBe(at('2026-10-06T11:20:00Z'))
+    })
+
+    it('waits for the window to reset after a soft-stop skip', () => {
+        const skipped = row({
+            status: 'skipped',
+            task_id: null,
+            task_status: null,
+            duration_ms: 0,
+            note: 'soft stop: 5-hour window at 90% (limit 85%), resets 2026-10-06T12:00:00.000Z'
+        })
+        expect(loopNext(skipped, loop)).toBe(at('2026-10-06T12:01:00Z'))
+        expect(loopNext({ ...skipped, note: 'still checking the previous firing' }, loop)).toBe(
+            at('2026-10-06T10:02:00Z')
+        )
+    })
+
+    describe('the ticker', () => {
+        let t: TestApp
+        let fired: Firing[]
+        afterEach(async () => {
+            vi.useRealTimers()
+            await t.cleanup()
+        })
+
+        function setup(enabled = true) {
+            t = createTestApp()
+            t.ctx.catalog.save('routines', 'watch', {
+                frontmatter: { enabled, steps: [{ run: 'true' }], triggers: [{ loop: { pause: 2, idle: 60 } }] },
+                body: ''
+            })
+            fired = []
+            vi.spyOn(t.ctx.routines, 'fire').mockImplementation((_name, firing) => {
+                fired.push(firing)
+                return Promise.resolve({} as never)
+            })
+            vi.useFakeTimers({ toFake: ['Date'] })
+        }
+        const tickAt = (now: string) => {
+            vi.setSystemTime(new Date(now))
+            ;(t.ctx.routines as unknown as { tick(): void }).tick()
+        }
+        const ran = (status: RoutineRun['status'], fired_at: string) =>
+            t.ctx.store.addRoutineRun({
+                schedule: 'watch',
+                fired_at,
+                trigger: 'loop',
+                status,
+                note: null,
+                items: 0,
+                task_id: null,
+                duration_ms: 0,
+                steps: null
+            })
+
+        it('starts at once when it never ran, then keeps the pause and the sleep', () => {
+            setup()
+            tickAt('2026-10-06T10:00:10Z')
+            expect(fired).toEqual(['loop'])
+            ran('done', '2026-10-06T10:00:10Z')
+            tickAt('2026-10-06T10:01:10Z')
+            expect(fired).toHaveLength(1)
+            tickAt('2026-10-06T10:02:20Z')
+            expect(fired).toHaveLength(2)
+            ran('empty', '2026-10-06T10:02:20Z')
+            tickAt('2026-10-06T10:30:00Z')
+            expect(fired).toHaveLength(2)
+            tickAt('2026-10-06T11:02:30Z')
+            expect(fired).toHaveLength(3)
+            expect(t.ctx.routines.get('watch')?.triggers[0]).toMatchObject({ kind: 'loop' })
+        })
+
+        it('does nothing while switched off', () => {
+            setup(false)
+            tickAt('2026-10-06T10:00:10Z')
+            expect(fired).toEqual([])
+            expect(t.ctx.routines.get('watch')?.next_run).toBeNull()
+        })
     })
 })
 
