@@ -160,13 +160,23 @@ export function retryAfter(error: unknown): number | null {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Runs one API call, waiting out Telegram's flood limit up to three times. */
-export async function withRetry<T>(call: () => Promise<T>): Promise<T> {
+/** Telegram's own failure (a 5xx such as "Bad Gateway"), which passes in a moment. */
+export const serverError = (error: unknown): boolean => {
+    const code = (error as { error_code?: number } | undefined)?.error_code
+    return typeof code === 'number' && code >= 500
+}
+
+/**
+ * Runs one API call, waiting out Telegram's flood limit up to three times. An `idempotent` call (an
+ * edit: the same text twice is the same message) is also tried again after a 5xx; a send is not, as
+ * the message may have arrived.
+ */
+export async function withRetry<T>(call: () => Promise<T>, idempotent = false): Promise<T> {
     for (let attempt = 0; ; attempt++) {
         try {
             return await call()
         } catch (error) {
-            const wait = retryAfter(error)
+            const wait = retryAfter(error) ?? (idempotent && serverError(error) ? attempt + 1 : null)
             if (wait === null || attempt >= 3) throw error
             await sleep((wait + 1) * 1000)
         }
@@ -236,12 +246,14 @@ export async function sendView(bot: Bot, chatId: number, view: View, options: Vi
 export async function editView(bot: Bot, chatId: number, messageId: number, view: View): Promise<void> {
     const notModified = (error: unknown) => /not modified/i.test(errorText(error))
     try {
-        await withRetry(() =>
-            bot.api.raw.editMessageText({
-                chat_id: chatId,
-                message_id: messageId,
-                rich_message: { html: renderRich(view) }
-            })
+        await withRetry(
+            () =>
+                bot.api.raw.editMessageText({
+                    chat_id: chatId,
+                    message_id: messageId,
+                    rich_message: { html: renderRich(view) }
+                }),
+            true
         )
         return
     } catch (error) {
@@ -251,15 +263,17 @@ export async function editView(bot: Bot, chatId: number, messageId: number, view
     }
     const plain = renderPlain(view)
     try {
-        await withRetry(() =>
-            bot.api.raw.editMessageText({
-                chat_id: chatId,
-                message_id: messageId,
-                text: plain.html,
-                parse_mode: 'HTML',
-                reply_markup: plain.markup,
-                link_preview_options: { is_disabled: true }
-            })
+        await withRetry(
+            () =>
+                bot.api.raw.editMessageText({
+                    chat_id: chatId,
+                    message_id: messageId,
+                    text: plain.html,
+                    parse_mode: 'HTML',
+                    reply_markup: plain.markup,
+                    link_preview_options: { is_disabled: true }
+                }),
+            true
         )
     } catch (error) {
         if (!notModified(error)) throw error

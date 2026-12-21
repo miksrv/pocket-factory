@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 
-import { Bot, type Context } from 'grammy'
+import { Bot, type Context, GrammyError, HttpError } from 'grammy'
 import type { ReactionTypeEmoji } from 'grammy/types'
 
 import { MODEL_ALIASES } from './claude/models.js'
@@ -560,7 +560,12 @@ export function createBot(
     // grammY handles one update at a time, so anything slow runs detached:
     // a /stop sent during a probe or a transcription must not wait for it.
     const detached = (label: string, work: () => Promise<void>) => {
-        void work().catch((error) => log.error(`${label} failed`, error))
+        // A Telegram refusal says it all in one line; its stack and request would only bury the log.
+        void work().catch((error) =>
+            error instanceof GrammyError || error instanceof HttpError
+                ? log.error(`${label} failed: ${errorText(error)}`)
+                : log.error(`${label} failed`, error)
+        )
     }
     /** A view sent to a chat, remembered for the task it is about (a reply to it continues that chat). */
     const send = async (chatId: number, view: View, options: ViewSendOptions & { taskId?: string | null } = {}) => {
@@ -772,27 +777,54 @@ export function createBot(
                         text(`<b>${escapeHtml(name)}</b>: ${escapeHtml(note)}`),
                         backRow(name)
                     ]
-                    const fired = parsed.action === 'fire' ? await send(chatId, line(STARTING)) : null
-                    const show = (view: View, taskId?: string | null) =>
-                        fired === null ? edit(ctx, view, taskId) : editSent(chatId, fired, view, taskId)
-                    if (fired === null)
-                        await edit(
-                            ctx,
-                            parsed.from === 'list'
-                                ? listView(`${name}: ${STARTING}`)
-                                : cardView(name, { note: STARTING })!
-                        )
-                    try {
-                        const { note, run, emptyRun } = await fireRoutine(name, parsed.action === 'all')
-                        if (parsed.action === 'fire') await show(line(note), run.task_id)
-                        else if (parsed.from === 'list') await show(listView(`${name}: ${note}`), run.task_id)
-                        else await show(cardView(name, { note, emptyRun })!, run.task_id)
-                    } catch (error) {
-                        await show([
-                            text(`<b>${escapeHtml(name)}</b>: ❌ ${escapeHtml(errorText(error))}`),
-                            backRow(name)
-                        ])
+                    // Telegram failing to show the run (a 502 for a second) is not the run failing: the
+                    // routine fires whatever the message did, and its outcome reaches the routine's page.
+                    const say = async (what: string, work: () => Promise<unknown>) => {
+                        try {
+                            await work()
+                        } catch (error) {
+                            log.warn(`${name}: could not show ${what} in Telegram: ${errorText(error)}`)
+                        }
                     }
+                    let fired: number | null = null
+                    if (parsed.action === 'fire')
+                        await say('the start', async () => (fired = await send(chatId, line(STARTING))))
+                    else
+                        await say('the start', () =>
+                            edit(
+                                ctx,
+                                parsed.from === 'list'
+                                    ? listView(`${name}: ${STARTING}`)
+                                    : cardView(name, { note: STARTING })!
+                            )
+                        )
+                    // `fire` answers in its own message (a new one when the first did not arrive); the list and the card in theirs.
+                    const show = (view: View, taskId?: string | null) =>
+                        parsed.action !== 'fire'
+                            ? edit(ctx, view, taskId)
+                            : fired === null
+                              ? send(chatId, view, { taskId })
+                              : editSent(chatId, fired, view, taskId)
+                    let outcome: Awaited<ReturnType<typeof fireRoutine>>
+                    try {
+                        outcome = await fireRoutine(name, parsed.action === 'all')
+                    } catch (error) {
+                        log.warn(`${name}: run from Telegram failed: ${errorText(error)}`)
+                        return say('the failure', () =>
+                            show([
+                                text(`<b>${escapeHtml(name)}</b>: ❌ ${escapeHtml(errorText(error))}`),
+                                backRow(name)
+                            ])
+                        )
+                    }
+                    const { note, run, emptyRun } = outcome
+                    await say('the outcome', () =>
+                        parsed.action === 'fire'
+                            ? show(line(note), run.task_id)
+                            : parsed.from === 'list'
+                              ? show(listView(`${name}: ${note}`), run.task_id)
+                              : show(cardView(name, { note, emptyRun })!, run.task_id)
+                    )
                 })
                 return
             }

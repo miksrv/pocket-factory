@@ -67,14 +67,16 @@ describe('gateway /v1/messages', () => {
                 return untilAborted<Response>(upstream!)
             })
         )
-        const { app } = gateway()
+        const { app, noteProvider } = gateway()
         const client = new AbortController()
         const answer = messages(app, true, client.signal)
         await vi.waitFor(() => expect(upstream).toBeDefined())
         expect(upstream!.aborted).toBe(false)
         client.abort()
         expect(upstream!.aborted).toBe(true)
-        expect((await answer).status).toBe(502)
+        // Nobody is left to answer, and the provider did nothing wrong.
+        expect((await answer).status).toBe(499)
+        expect(noteProvider).not.toHaveBeenCalled()
     })
 
     it('bounds a non-streaming body that never ends', async () => {
