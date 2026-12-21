@@ -103,12 +103,15 @@ export class Sbx {
         this.runner = options.runner ?? defaultRunner(this.bin)
     }
 
-    /** The environment of every sbx process: the host user's home, no telemetry; `extra` for `exec -e NAME`. */
+    /**
+     * The environment of every sbx process: the host user's home; `extra` for `exec -e NAME`. Telemetry
+     * is the host's `sbx settings set telemetry.disabled true` (DEPLOY.md): sbx 0.57 refuses to run
+     * at all while the old SBX_NO_TELEMETRY variable is set.
+     */
     env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
         return {
             PATH: process.env.PATH,
             ...(this.home ? { HOME: this.home } : { HOME: process.env.HOME }),
-            SBX_NO_TELEMETRY: '1',
             ...extra
         }
     }

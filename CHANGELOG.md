@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1
+
+### Patch Changes
+
+- Fixed: sandboxes work with Docker Sandboxes 0.57, which refuses to run with `SBX_NO_TELEMETRY`; telemetry is now off by `sbx settings` (DEPLOY.md)
+
 ## 1.9.0
 
 ### Minor Changes
