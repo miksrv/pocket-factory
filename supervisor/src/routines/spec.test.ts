@@ -371,6 +371,31 @@ describe('parseRoutine', () => {
             expect(parsed.errors).toEqual(expect.arrayContaining([expect.stringMatching(message)]))
         })
 
+        it('reads a loop with its minutes, clamped: a minute apart at least, an hour asleep at least', () => {
+            const parsed = parse({ tz: 'UTC', triggers: [{ loop: { pause: 0, idle: '30' } }] })
+            expect(parsed.errors).toEqual([])
+            expect(parsed.spec?.triggers).toEqual([])
+            expect(parsed.spec?.loop).toEqual({ pause_min: 1, idle_min: 60, tz: 'UTC', window: {} })
+            expect(parse({ triggers: [{ loop: true, pause: 5, idle: 240 }] }).spec?.loop).toMatchObject({
+                pause_min: 5,
+                idle_min: 240
+            })
+            expect(parse({ triggers: [{ loop: null }] }).spec?.loop).toMatchObject({ pause_min: 1, idle_min: 60 })
+            expect(parse({ triggers: [{ loop: false }] }).spec?.loop).toBeNull()
+        })
+
+        it.each([
+            [{ triggers: [{ loop: true }, { schedule: '0 8 * * *' }] }, /either in a loop or on a schedule/],
+            [{ triggers: [{ loop: true, schedule: '0 8 * * *' }] }, /either `schedule:` or `loop:`/],
+            [{ triggers: [{ loop: true }, { loop: true }] }, /one `loop:` is enough/],
+            [{ triggers: [{ loop: { pause: 'soon' } }] }, /pause must be a number of minutes/],
+            [{ triggers: [{ loop: 'always' }] }, /loop must be true or a mapping/]
+        ])('refuses a loop that does not read: %j', (frontmatter, message) => {
+            const parsed = parse(frontmatter)
+            expect(parsed.spec).toBeNull()
+            expect(parsed.errors).toEqual(expect.arrayContaining([expect.stringMatching(message)]))
+        })
+
         it('ignores a top-level cron: next to triggers:, with a warning', () => {
             const parsed = parse({ cron: '0 8 * * *', triggers: [{ schedule: '0 9 * * *' }] })
             expect(parsed.errors).toEqual([])

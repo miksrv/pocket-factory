@@ -81,6 +81,26 @@ function triggersOf(fm: Record<string, unknown>): RawTrigger[] {
     return cron ? [{ schedule: cron }] : []
 }
 
+/** `- loop:` of `triggers:` (`loop: false` is none). */
+const isLoop = (t: RawTrigger) => t.loop !== undefined && t.loop !== false && t.loop !== 'off'
+/** The schedules of a form's frontmatter, without its loop. */
+const schedulesOf = (fm: Record<string, unknown>) => triggersOf(fm).filter((t) => !isLoop(t))
+
+/** The loop's minutes as the file has them (in `loop:` or beside it), or null when the routine has no loop. */
+export function loopOf(fm: Record<string, unknown>): { pause: number; idle: number } | null {
+    const t = triggersOf(fm).find(isLoop)
+    if (!t) return null
+    const inner = t.loop && typeof t.loop === 'object' ? (t.loop as Record<string, unknown>) : {}
+    const minutes = (key: 'pause' | 'idle', fallback: number) => {
+        const n = Number(inner[key] ?? t[key])
+        return Number.isFinite(n) && n > 0 ? n : fallback
+    }
+    return { pause: minutes('pause', LOOP.pause.default), idle: minutes('idle', LOOP.idle.default) }
+}
+
+/** The loop's bounds, as on the server (`LOOP_PAUSE` / `LOOP_IDLE` in routines/spec.ts). */
+const LOOP = { pause: { default: 1, min: 1, max: 1440 }, idle: { default: 60, min: 60, max: 10_080 } }
+
 /** The 1.5.0 `prefilter:` shape as a step, read as the server reads it (`parseStep` in routines/spec.ts). */
 function stepOfPrefilter(p: unknown): RawStep | null {
     if (!p || typeof p !== 'object') return typeof p === 'string' && p.trim() ? { run: p } : null
@@ -156,7 +176,7 @@ export function RoutinesPage() {
                 session: 'fresh'
             }}
             validate={(fm) => {
-                for (const [i, t] of triggersOf(fm).entries()) {
+                for (const [i, t] of schedulesOf(fm).entries()) {
                     const expr = cronOf(t).trim()
                     if (!expr) return `schedule ${i + 1}: a cron is required`
                     const check = cron.result(expr)
@@ -189,7 +209,9 @@ export function RoutinesPage() {
                 const v = viewOf(e.name)
                 const when = v
                     ? v.triggers.map((t) => t.cron_text).join(', ') || 'by hand'
-                    : triggersOf(e.frontmatter).map(cronOf).join(', ')
+                    : triggersOf(e.frontmatter)
+                          .map((t) => (isLoop(t) ? 'in a loop' : cronOf(t)))
+                          .join(', ')
                 const who = v ? (v.has_agent ? (v.agent ?? 'orchestrator') : 'scripts only') : str(e.frontmatter.agent)
                 const parts = [who || null, when, str(e.frontmatter.project) || null]
                 // The state is a dot (green on, grey off, red invalid); the word is its tooltip.
@@ -277,8 +299,23 @@ export function RoutinesPage() {
                 )
             }}
             below={(fm, set, entry) => {
-                const triggers = triggersOf(fm)
+                const triggers = schedulesOf(fm)
+                const loop = loopOf(fm)
                 const steps = stepsOf(fm)
+                // The loop's minutes into `triggers:`, kept in the file's shape (`- loop: { pause, idle }`).
+                const setLoop = (next: { pause: number; idle: number } | null) =>
+                    set({
+                        steps,
+                        prefilter: undefined,
+                        agent: undefined,
+                        skill: undefined,
+                        triggers: next
+                            ? [{ loop: { pause: next.pause, idle: next.idle } }]
+                            : triggers.map(({ prefilter: _q, poll, ...t }) =>
+                                  poll !== undefined ? { ...t, schedule: poll } : t
+                              ),
+                        cron: undefined
+                    })
                 const newOnly = steps.some(
                     (s) =>
                         ((kindOf(s) === 'github-prs' || kindOf(s) === 'trac') &&
@@ -298,31 +335,60 @@ export function RoutinesPage() {
                         <div className='field wide triggers'>
                             <SectionHead
                                 title='Schedule'
-                                hint='Empty = only by Run now (or /run in Telegram).'
+                                hint={
+                                    loop
+                                        ? 'One run after another: switch the routine off (here or in Telegram) to stop the loop.'
+                                        : 'Empty = only by Run now (or /run in Telegram).'
+                                }
                             />
-                            <CronField
-                                value={triggers[0] ? cronOf(triggers[0]) : ''}
-                                onChange={(expr) => {
-                                    const { poll: _p, prefilter: _f, ...first } = triggers[0] ?? {}
-                                    const rest = triggers
-                                        .slice(1)
-                                        .map(({ prefilter: _q, poll, ...t }) =>
-                                            poll !== undefined ? { ...t, schedule: poll } : t
+                            <Field
+                                label='Starts'
+                                wide
+                            >
+                                <select
+                                    value={loop ? 'loop' : 'schedule'}
+                                    onChange={(e) =>
+                                        setLoop(
+                                            e.target.value === 'loop'
+                                                ? { pause: LOOP.pause.default, idle: LOOP.idle.default }
+                                                : null
                                         )
-                                    // The 1.5.0 prefilter becomes a step here too, or this edit alone would drop it.
-                                    set({
-                                        steps,
-                                        prefilter: undefined,
-                                        agent: undefined,
-                                        skill: undefined,
-                                        // Clearing the first schedule leaves the others the file has, not an empty one.
-                                        triggers: expr.trim() ? [{ ...first, schedule: expr }, ...rest] : rest,
-                                        cron: undefined
-                                    })
-                                }}
-                                check={cron}
-                            />
-                            {triggers.length > 1 && (
+                                    }
+                                >
+                                    <option value='schedule'>on a schedule</option>
+                                    <option value='loop'>in a loop: the next run when the last one ends</option>
+                                </select>
+                            </Field>
+                            {loop ? (
+                                <LoopFields
+                                    loop={loop}
+                                    onChange={setLoop}
+                                />
+                            ) : (
+                                <CronField
+                                    value={triggers[0] ? cronOf(triggers[0]) : ''}
+                                    onChange={(expr) => {
+                                        const { poll: _p, prefilter: _f, ...first } = triggers[0] ?? {}
+                                        const rest = triggers
+                                            .slice(1)
+                                            .map(({ prefilter: _q, poll, ...t }) =>
+                                                poll !== undefined ? { ...t, schedule: poll } : t
+                                            )
+                                        // The 1.5.0 prefilter becomes a step here too, or this edit alone would drop it.
+                                        set({
+                                            steps,
+                                            prefilter: undefined,
+                                            agent: undefined,
+                                            skill: undefined,
+                                            // Clearing the first schedule leaves the others the file has, not an empty one.
+                                            triggers: expr.trim() ? [{ ...first, schedule: expr }, ...rest] : rest,
+                                            cron: undefined
+                                        })
+                                    }}
+                                    check={cron}
+                                />
+                            )}
+                            {!loop && triggers.length > 1 && (
                                 <div className='dim small'>
                                     {`+ ${triggers.length - 1} more in the file: `}
                                     <span className='mono'>{triggers.slice(1).map(cronOf).join(', ')}</span>
@@ -562,8 +628,90 @@ function CronField({
     )
 }
 
+/**
+ * A loop's two numbers: how soon the next run follows one that did its work, and how long it sleeps
+ * after one that found nothing to do or failed (an hour at least, so an empty queue is not polled).
+ */
+function LoopFields({
+    loop,
+    onChange
+}: {
+    loop: { pause: number; idle: number }
+    onChange: (next: { pause: number; idle: number }) => void
+}) {
+    return (
+        <>
+            <MinutesField
+                label='Next run after (min)'
+                hint='Counted from the end of a run that did its work.'
+                value={loop.pause}
+                bounds={LOOP.pause}
+                onChange={(pause) => onChange({ ...loop, pause })}
+            />
+            <MinutesField
+                label='Nothing to do: sleep (min)'
+                hint='After a run whose sources found nothing, or that failed or was stopped. 60 at least.'
+                value={loop.idle}
+                bounds={LOOP.idle}
+                onChange={(idle) => onChange({ ...loop, idle })}
+            />
+        </>
+    )
+}
+
+/** A number of minutes typed freely: the form gets it once it is a whole number within the bounds. */
+function MinutesField({
+    label,
+    hint,
+    value,
+    bounds,
+    onChange
+}: {
+    label: string
+    hint: string
+    value: number
+    bounds: { min: number; max: number }
+    onChange: (minutes: number) => void
+}) {
+    const [draft, setDraft] = useState<string | null>(null)
+    const text = draft ?? String(value)
+    const n = Number(text)
+    const ok = /^\d+$/.test(text.trim()) && n >= bounds.min && n <= bounds.max
+    return (
+        <Field
+            label={label}
+            hint={ok ? hint : <span className='error'>{`${bounds.min} to ${bounds.max} minutes`}</span>}
+        >
+            <input
+                type='number'
+                min={bounds.min}
+                max={bounds.max}
+                value={text}
+                aria-invalid={ok ? undefined : true}
+                onChange={(e) => {
+                    setDraft(e.target.value)
+                    const next = Number(e.target.value)
+                    if (/^\d+$/.test(e.target.value.trim()) && next >= bounds.min && next <= bounds.max) onChange(next)
+                }}
+                onBlur={() => setDraft(null)}
+            />
+        </Field>
+    )
+}
+
 /** One schedule as the scheduler reads it: the cron in words, zone and window. */
 function TriggerLine({ trigger }: { trigger: RoutineTrigger }) {
+    const window = [trigger.window.days ? dayList(trigger.window.days) : null, trigger.window.hours].filter(Boolean)
+    if (trigger.kind === 'loop')
+        return (
+            <span
+                className='stack'
+                style={{ gap: 2 }}
+            >
+                <span>{trigger.cron_text}</span>
+                {window.length > 0 && <span className='dim small'>{`${trigger.tz} · ${window.join(' · ')}`}</span>}
+            </span>
+        )
     return (
         <span
             className='stack'
@@ -714,11 +862,13 @@ function Status({
                     value={
                         view.next_run
                             ? `in ${fmt.until(view.next_run)}`
-                            : !view.triggers.length
-                              ? 'when you press Run now'
-                              : view.enabled
-                                ? 'never (no matching minute within a year)'
-                                : 'off'
+                            : view.loop && view.enabled
+                              ? 'when the current run ends'
+                              : !view.triggers.length
+                                ? 'when you press Run now'
+                                : view.enabled
+                                  ? 'never (no matching minute within a year)'
+                                  : 'off'
                     }
                     sub={view.next_run ? fmt.when(view.next_run) : undefined}
                 />
@@ -1126,11 +1276,13 @@ function PipelinesOverview({ routines }: { routines: RoutineView[] }) {
                                         ? 'invalid'
                                         : r.next_run
                                           ? `next in ${fmt.until(r.next_run)}`
-                                          : r.triggers.length
-                                            ? r.enabled
-                                                ? 'never'
-                                                : 'off'
-                                            : 'by hand'}
+                                          : r.loop && r.enabled
+                                            ? 'in a loop, running'
+                                            : r.triggers.length
+                                              ? r.enabled
+                                                  ? 'never'
+                                                  : 'off'
+                                              : 'by hand'}
                                 </span>
                             </span>
                             <span className='pipeline-flow'>

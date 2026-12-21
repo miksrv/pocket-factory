@@ -324,6 +324,8 @@ export interface Status {
         /** `sandbox`: the login the sandboxes' proxy holds; `claude.ai (…)`: this machine's CLI; `token`: CLAUDE_CODE_OAUTH_TOKEN; `none`. */
         login: string
     }
+    /** The database file (with its WAL) and the days the Audit log keeps a tool's output whole (0 = forever). */
+    storage: { db_bytes: number; audit_keep_days: number }
     /** `token`: the fallback GH_TOKEN is set; `owners`: owners with a token of their own. */
     github: { cli: string | null; token: boolean; owners: string[] }
     git: { version: string | null }
@@ -766,9 +768,9 @@ export interface StepRun {
     error?: string
 }
 
-/** One of a routine's triggers as the scheduler reads it: a cron with its zone and window. */
+/** One of a routine's triggers as the scheduler reads it: a cron with its zone and window, or its loop (no cron). */
 export interface RoutineTrigger {
-    kind: 'schedule'
+    kind: 'schedule' | 'loop'
     cron: string
     cron_text: string
     tz: string
@@ -799,6 +801,8 @@ export interface RoutineView {
     warnings: string[]
     /** Empty: the routine runs only by hand (Run now). */
     triggers: RoutineTrigger[]
+    /** It runs in a loop: minutes after a run that did its work, and asleep after one with nothing to do or a failure. */
+    loop: { pause_min: number; idle_min: number } | null
     project: string | null
     /** The agent step's agent (null = the orchestrator) and skill; `has_agent` false = a pipeline of scripts only. */
     agent: string | null
@@ -1063,8 +1067,11 @@ export const api = {
         return request<Task[]>(`/tasks${qs ? `?${qs}` : ''}`)
     },
     taskProjects: () => request<string[]>('/tasks/projects'),
-    task: (id: string) =>
-        request<Task & { events: TaskEvent[]; conversation: Conversation; children: Task[] }>(`/tasks/${id}`),
+    /** A task with its events; with `after` (an event id) only the events newer than it. */
+    task: (id: string, after = 0) =>
+        request<Task & { events: TaskEvent[]; conversation: Conversation; children: Task[] }>(
+            `/tasks/${id}${after ? `?after=${after}` : ''}`
+        ),
     stopTask: (id: string) => request<{ stopped: boolean }>(`/tasks/${id}/stop`, { method: 'POST' }),
     taskChanges: (id: string) =>
         request<{ git: TaskGit; files: ChangedFile[]; pr: PullRequest | null }>(`/tasks/${id}/changes`),

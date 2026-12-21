@@ -238,8 +238,8 @@ export interface RoutineRun {
     id: number
     schedule: string
     fired_at: string
-    /** Which trigger fired: a schedule, or the owner's Run now; `poll` in rows of 1.5.0, `cron` before. */
-    trigger: 'schedule' | 'poll' | 'manual' | 'cron'
+    /** Which trigger fired: a schedule, the loop (1.9.0), or the owner's Run now; `poll` in rows of 1.5.0, `cron` before. */
+    trigger: 'schedule' | 'loop' | 'poll' | 'manual' | 'cron'
     /** `done`: a pipeline without an agent ran its steps to the end (1.6.0). `running`: its steps are running now. */
     status: 'running' | 'queued' | 'empty' | 'skipped' | 'error' | 'missed' | 'done'
     note: string | null
@@ -250,6 +250,8 @@ export interface RoutineRun {
     steps: RoutineStepResult[] | null
     /** How the task ended (or where it is), when the run queued one. */
     task_status: TaskStatus | null
+    /** When that task ended (a loop counts its pause from there). */
+    task_finished_at?: string | null
 }
 
 /** One step of a run, as the run list shows it (the shape of `StepResult` in routines/steps.ts). */
@@ -385,7 +387,7 @@ const EVENT_AGENT = 'COALESCE(e.agent, t.agent)'
 const LLM_FRESH_TOKENS = `json_extract(e.payload, '$.tokens') - COALESCE(json_extract(e.payload, '$.cacheReadTokens'), 0)`
 const CONVERSATION = `c.*, ${UNREAD} AS unread, ${NEEDS_REPLY} AS needs_reply, ${ACTIVE} AS active FROM conversations c`
 /** A routine run with the status of the task it queued, if any. */
-const ROUTINE_RUN = `r.*, t.status AS task_status FROM schedule_runs r LEFT JOIN tasks t ON t.id = r.task_id`
+const ROUTINE_RUN = `r.*, t.status AS task_status, t.finished_at AS task_finished_at FROM schedule_runs r LEFT JOIN tasks t ON t.id = r.task_id`
 
 type RoutineRunRow = Omit<RoutineRun, 'steps'> & { steps: string | null }
 

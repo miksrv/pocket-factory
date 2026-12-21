@@ -9,12 +9,13 @@ import { createLogger } from '../logger.js'
 import { referencedNames, type ScopeContext, type Vault } from '../secrets/vault.js'
 import type { Conversation, RoutineRun, Store, Task } from '../store/index.js'
 import type { TaskService } from '../tasks/service.js'
-import { localTime, nextRun } from './cron.js'
+import { inWindow, localTime, nextRun } from './cron.js'
 import { folderNeeds, type ScriptInfo, scriptInfo, scriptOf } from './scripts.js'
 import type { Item } from './sources.js'
 import {
     conversationKey,
     isSource,
+    type Loop,
     type ParsedRoutine,
     parseOneStep,
     parseRoutine,
@@ -51,11 +52,11 @@ const seededKey = (name: string) => `schedule:${name}:seeded`
 /** How much of a scripts-only run's output the run row keeps (the report in Telegram and the run list). */
 const DONE_NOTE_MAX = 3000
 
-/** What started a run: one of the routine's triggers, or the owner (Run now, /run). */
-export type Firing = Trigger | 'manual'
+/** What started a run: one of the routine's triggers, its loop, or the owner (Run now, /run). */
+export type Firing = Trigger | 'loop' | 'manual'
 
 export interface TriggerView {
-    kind: Trigger['kind']
+    kind: Trigger['kind'] | 'loop'
     cron: string
     cron_text: string
     tz: string
@@ -96,8 +97,10 @@ export interface RoutineView {
     enabled: boolean
     errors: string[]
     warnings: string[]
-    /** Empty: the routine runs only by hand. */
+    /** Empty: the routine runs only by hand. A loop is one entry of kind `loop` (no cron). */
     triggers: TriggerView[]
+    /** The routine runs in a loop: its minutes between runs. */
+    loop: Pick<Loop, 'pause_min' | 'idle_min'> | null
     project: string | null
     /** The agent step's agent (null = the orchestrator) and skill; `has_agent` false = scripts only. */
     agent: string | null
@@ -350,6 +353,22 @@ export class Routines extends EventEmitter<RoutinesEvents> {
             },
             next_run: s?.enabled ? (nextRun(t.cron, t.window, t.tz)?.toISOString() ?? null) : null
         }))
+        if (s?.loop) {
+            const due = s.enabled ? this.loopDue(p.name, s.loop, last) : null
+            triggers.push({
+                kind: 'loop',
+                cron: '',
+                cron_text: loopText(s.loop),
+                tz: s.loop.tz,
+                window: {
+                    days: s.loop.window.days ? [...s.loop.window.days] : null,
+                    hours: s.loop.window.hours
+                        ? `${hhmm(s.loop.window.hours.from)}-${hhmm(s.loop.window.hours.to)}`
+                        : null
+                },
+                next_run: due === null ? null : new Date(Math.max(due, Date.now())).toISOString()
+            })
+        }
         const next = triggers
             .map((t) => t.next_run)
             .filter((n): n is string => n !== null)
@@ -360,6 +379,7 @@ export class Routines extends EventEmitter<RoutinesEvents> {
             errors: p.errors,
             warnings: p.warnings,
             triggers,
+            loop: s?.loop ? { pause_min: s.loop.pause_min, idle_min: s.loop.idle_min } : null,
             project: s?.project ?? null,
             agent: s?.agent ?? null,
             skill: s?.skill ?? null,
@@ -514,10 +534,13 @@ export class Routines extends EventEmitter<RoutinesEvents> {
         const lateMs = this.config.routines.lateMinutes * MINUTE
         const start = Math.max(Math.floor(from.getTime() / MINUTE) * MINUTE + MINUTE, now.getTime() - SWEEP_LIMIT_MS)
         const current = Math.floor(now.getTime() / MINUTE) * MINUTE
+        const routines = this.all()
+        // A loop looks at its last run every tick, not at minutes.
+        for (const p of routines) if (p.spec?.enabled && p.spec.loop) this.loopTick(p.name, p.spec.loop, now)
         if (start > current) return
-        for (const p of this.all()) {
+        for (const p of routines) {
             const s = p.spec
-            if (!s?.enabled || !s.triggers.length) continue
+            if (!s?.enabled || s.loop || !s.triggers.length) continue
             const due = dueMinutes(s.triggers, start, current).filter(
                 ({ at, trigger }) =>
                     this.fired.get(p.name) !== minuteOf(at.getTime()) &&
@@ -542,6 +565,24 @@ export class Routines extends EventEmitter<RoutinesEvents> {
                     : null
             ).catch((error) => log.error(`routine ${p.name} failed to fire`, error))
         }
+    }
+
+    /** A loop routine whose last run has ended and whose pause is over starts the next one (inside its window). */
+    private loopTick(name: string, loop: Loop, now: Date): void {
+        const due = this.loopDue(name, loop)
+        if (due === null || due > now.getTime()) return
+        if (!inWindow(loop.window, localTime(now, loop.tz))) return
+        void this.fire(name, 'loop').catch((error) => log.error(`routine ${name} failed to fire`, error))
+    }
+
+    /**
+     * When a loop routine's next run is due (ms; 0 = at once), or null while a run goes on (its steps,
+     * its task, the scripts after it). Read from the last run's row, so a restart keeps the rhythm.
+     */
+    private loopDue(name: string, loop: Loop, last?: RoutineRun | null): number | null {
+        if (this.firing.has(name) || this.finishing.has(name) || this.store.activeRoutineTask(name)) return null
+        const run = last === undefined ? this.store.listRoutineRuns(name, 1, true)[0] : last
+        return run ? loopNext(run, loop) : 0
     }
 
     /** One row for everything a routine slept through in this sweep: the minutes in its zone, and that nothing was run. */
@@ -591,7 +632,7 @@ export class Routines extends EventEmitter<RoutinesEvents> {
         const parsed = this.parse(name)
         if (!parsed) throw new Error(`routine "${name}" not found`)
         const fired_at = new Date().toISOString()
-        const trigger = firing === 'manual' ? 'manual' : firing.kind
+        const trigger = firing === 'manual' || firing === 'loop' ? firing : firing.kind
         // The row of a run whose steps started (`running`): its end updates it rather than adding another.
         let running: number | null = null
         const record = (status: RoutineRun['status'], note: string | null, extra: Partial<RoutineRun> = {}) => {
@@ -600,7 +641,8 @@ export class Routines extends EventEmitter<RoutinesEvents> {
             const run =
                 (running !== null && this.store.updateRoutineRun(running, fields)) ||
                 this.store.addRoutineRun({ schedule: name, fired_at, trigger, ...fields })
-            log.info(`${name} (${trigger}): ${status}${full ? ` — ${full}` : ''}`)
+            // A broken step is a warning: it is what the owner looks for in the log.
+            log[status === 'error' ? 'warn' : 'info'](`${name} (${trigger}): ${status}${full ? ` — ${full}` : ''}`)
             this.emit('run', run, parsed.spec)
             return run
         }
@@ -1027,6 +1069,38 @@ export class Routines extends EventEmitter<RoutinesEvents> {
 
 export { StepError }
 
+/**
+ * When a loop's next run is due after `last` (ms), or null while that run goes on. A run that did its
+ * work (its task done, its scripts done) is followed after the pause; one that found nothing to do,
+ * failed, was stopped or missed sleeps `idle_min`; one skipped for the soft-stop waits for the reset.
+ */
+export function loopNext(last: RoutineRun, loop: Pick<Loop, 'pause_min' | 'idle_min'>): number | null {
+    const ended = Date.parse(last.fired_at) + last.duration_ms
+    const after = (from: number, minutes: number) => from + minutes * MINUTE
+    switch (last.status) {
+        case 'running':
+            return null
+        case 'queued': {
+            const status = last.task_status
+            if (status === 'queued' || status === 'running') return null
+            const end = last.task_finished_at ? Date.parse(last.task_finished_at) : ended
+            return after(end, status === 'done' ? loop.pause_min : loop.idle_min)
+        }
+        case 'done':
+            return after(ended, loop.pause_min)
+        case 'skipped': {
+            const resets = Date.parse(/resets (\S+)/.exec(last.note ?? '')?.[1] ?? '')
+            return Math.max(after(ended, loop.pause_min), Number.isNaN(resets) ? 0 : resets + MINUTE)
+        }
+        default:
+            return after(ended, loop.idle_min)
+    }
+}
+
+/** A loop in words, for the cards and the Telegram list. */
+export const loopText = (loop: Pick<Loop, 'pause_min' | 'idle_min'>): string =>
+    `in a loop: next run ${loop.pause_min} min after one ends, ${loop.idle_min} min when there was nothing to do`
+
 /** A real minute as the fired map's key: its UTC instant, so 02:30 before and after a fall-back are two. */
 const minuteOf = (ms: number) => new Date(Math.floor(ms / MINUTE) * MINUTE).toISOString()
 
@@ -1118,7 +1192,12 @@ export function buildPrompt(
     current: Item[] = items
 ): string {
     const sources = spec.steps.some(isSource)
-    const started = firing === 'manual' ? 'run now by the owner' : `schedule "${firing.cron.source}"`
+    const started =
+        firing === 'manual'
+            ? 'run now by the owner'
+            : firing === 'loop'
+              ? 'its loop: the next run starts after this one ends'
+              : `schedule "${firing.cron.source}"`
     const lines: string[] = []
     lines.push(`# Routine run: ${spec.name}`)
     lines.push('')

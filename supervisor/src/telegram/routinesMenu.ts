@@ -95,14 +95,20 @@ function runLine(run: RoutineRun, timeZone: string, now: number): string {
     return `${RUN_ICON[run.status]} ${clockAt(run.fired_at, timeZone)} · ${span(run.fired_at, now)} ago${by}: ${escapeHtml(outcome)}`
 }
 
-const whenText = (r: RoutineView) => r.triggers.map((t) => t.cron_text).join('; ') || 'by hand only'
+/** When a routine runs, in words: its schedules, its loop (`short` for the list's line), or by hand. */
+const whenText = (r: RoutineView, short = false) =>
+    r.triggers.map((t) => (t.kind === 'loop' && short ? '🔁 in a loop' : t.cron_text)).join('; ') || 'by hand only'
 
 /** The last run and the next firing in a few words. */
 function lastAndNext(r: RoutineView, now: number): string {
     const last = r.last_run
         ? `last ${r.last_run.status === 'queued' ? (r.last_run.task_status ?? 'queued') : r.last_run.status} ${span(r.last_run.fired_at, now)} ago`
         : 'never ran'
-    const next = r.next_run ? `next in ${span(r.next_run, now)}` : null
+    const next = r.next_run
+        ? `next in ${span(r.next_run, now)}`
+        : r.loop && r.enabled && !r.errors.length
+          ? 'next when this one ends'
+          : null
     return [last, next].filter(Boolean).join(' · ')
 }
 
@@ -142,7 +148,7 @@ export function routinesList(
     let shown = 0
     for (const r of list) {
         const who = [r.agent, r.project].filter(Boolean).join(' · ')
-        const line = `${routineState(r)} <b>${escapeHtml(r.name)}</b>${who ? ` — ${escapeHtml(who)}` : ''}\n<i>${escapeHtml(whenText(r))} · ${lastAndNext(r, now)}</i>`
+        const line = `${routineState(r)} <b>${escapeHtml(r.name)}</b>${who ? ` — ${escapeHtml(who)}` : ''}\n<i>${escapeHtml(whenText(r, true))} · ${lastAndNext(r, now)}</i>`
         // The rest are in the web: past this a message is "too long" and nothing arrives.
         if (shown >= LIST_MAX || length + line.length > TEXT_MAX - 60) break
         length += line.length + 2
@@ -182,6 +188,7 @@ export function routineCard(
     if (r.last_run) lines.push(runLine(r.last_run, timeZone, now).replace(/^(\S+) /, '$1 last run '))
     else lines.push('never ran')
     if (r.next_run) lines.push(`next: ${clockAt(r.next_run, timeZone)} (in ${span(r.next_run, now)})`)
+    else if (r.loop && r.enabled && !r.errors.length) lines.push('next: when the current run ends')
     const view: View = [text(lines.join('\n'))]
     if (options.note) view.push(text(escapeHtml(options.note)))
 

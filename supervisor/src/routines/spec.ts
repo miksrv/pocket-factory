@@ -115,10 +115,32 @@ export interface Trigger {
     window: Window
 }
 
+/**
+ * A routine that runs in a loop (`- loop:` in `triggers:`): the next run starts once the last one has
+ * ended, never two at a time. A run that did its work is followed after `pause_min`; one that found
+ * nothing to do (every source empty), failed or was stopped sleeps `idle_min`, so an empty queue or a
+ * broken step is not checked over and over.
+ */
+export interface Loop {
+    /** Minutes between a run that did its work and the next one. */
+    pause_min: number
+    /** Minutes to sleep after a run with nothing to do, an error, a failed or a stopped task. */
+    idle_min: number
+    /** The file's zone and window: outside the window the loop waits. */
+    tz: string
+    window: Window
+}
+
+/** The loop's bounds: at least a minute between runs, at least an hour asleep (owner's rule), at most a week. */
+export const LOOP_PAUSE = { default: 1, min: 1, max: 1440 }
+export const LOOP_IDLE = { default: 60, min: 60, max: 10_080 }
+
 export interface RoutineSpec {
     name: string
-    /** Empty = the routine runs only by hand (Run now, /run). */
+    /** Empty = the routine runs only by hand (Run now, /run), unless it runs in a `loop`. */
     triggers: Trigger[]
+    /** Runs one after another instead of on a schedule; null = no loop. */
+    loop: Loop | null
     /** The pipeline, in order: the steps before the agent, the agent step (if any), the scripts after it. */
     steps: Step[]
     /** The agent step, or null for a routine that is scripts only. */
@@ -147,6 +169,21 @@ export interface RoutineSpec {
     once: boolean
     /** The projects a run may hand work to (`hand_off:`); none = the run has no `hand_off` tool. */
     hand_off: string[]
+}
+
+/**
+ * Whether a routine file runs in a loop (a `- loop:` trigger that is not `false`), read without
+ * parsing the rest: a loop run's questions wait for the owner, however long (owner's rule).
+ */
+export function runsInLoop(fm: Record<string, unknown>): boolean {
+    return (
+        Array.isArray(fm.triggers) &&
+        fm.triggers.some((t) => {
+            if (!t || typeof t !== 'object') return false
+            const loop = (t as Record<string, unknown>).loop
+            return loop !== undefined && loop !== false && loop !== 'off'
+        })
+    )
 }
 
 /** `hand_off:` of a routine file: the projects its runs may open a chat in (a name or a list). */
@@ -435,8 +472,9 @@ function parseTriggers(
     defaults: { tz: string; window: Window },
     errors: string[],
     warnings: string[]
-): { triggers: Trigger[]; legacySources: unknown[] } {
+): { triggers: Trigger[]; loop: Loop | null; legacySources: unknown[] } {
     const legacySources: unknown[] = []
+    let loop: Loop | null = null
     // An empty `prefilter:` (`''`, `false`, nothing) is no source, wherever it stands.
     const given = (v: unknown) => v !== undefined && v !== null && v !== '' && v !== false
     const topPrefilter = given(fm.prefilter)
@@ -446,13 +484,13 @@ function parseTriggers(
         legacySources.push(fm.prefilter)
     }
     if (fm.triggers === undefined || fm.triggers === null) {
-        if (fm.cron === undefined || fm.cron === null || fm.cron === '') return { triggers: [], legacySources }
+        if (fm.cron === undefined || fm.cron === null || fm.cron === '') return { triggers: [], loop, legacySources }
         const trigger = parseTrigger(fm.cron, {}, defaults, errors, 'cron')
-        return { triggers: trigger ? [trigger] : [], legacySources }
+        return { triggers: trigger ? [trigger] : [], loop, legacySources }
     }
     if (!Array.isArray(fm.triggers)) {
-        errors.push('triggers must be a list of `- schedule: <cron>` entries')
-        return { triggers: [], legacySources }
+        errors.push('triggers must be a list of `- schedule: <cron>` or `- loop:` entries')
+        return { triggers: [], loop, legacySources }
     }
     if (fm.cron !== undefined) warnings.push('cron: is ignored when triggers: is set; move it under a trigger')
     if (topPrefilter) warnings.push('prefilter: is ignored when triggers: is set; move it under steps:')
@@ -464,6 +502,13 @@ function parseTriggers(
             return
         }
         const o = raw as Record<string, unknown>
+        if (o.loop !== undefined) {
+            if (o.schedule !== undefined || o.poll !== undefined)
+                errors.push(`${at}: a trigger is either \`schedule:\` or \`loop:\`, not both`)
+            else if (loop) errors.push(`${at}: one \`loop:\` is enough`)
+            else loop = parseLoop(o, defaults, errors, at)
+            return
+        }
         const isSchedule = o.schedule !== undefined
         const isPoll = o.poll !== undefined
         if (isSchedule === isPoll) {
@@ -486,7 +531,39 @@ function parseTriggers(
         errors.push(
             'a schedule: next to a poll: with a prefilter means two pipelines now: split the file into two routines (one with the source under steps:, one without)'
         )
-    return { triggers, legacySources }
+    if (loop && triggers.length)
+        errors.push('a routine runs either in a loop or on a schedule: drop the `schedule:` triggers or the `loop:`')
+    return { triggers, loop, legacySources }
+}
+
+/**
+ * `- loop:` with its minutes: `pause` after a run that did its work, `idle` after one with nothing to
+ * do or a failure. `loop: true` (or an empty mapping) takes the defaults; the minutes may also stand
+ * beside `loop:` in the trigger, as `tz:` does beside `schedule:`.
+ */
+function parseLoop(
+    o: Record<string, unknown>,
+    defaults: { tz: string; window: Window },
+    errors: string[],
+    at: string
+): Loop | null {
+    const value = o.loop
+    if (value === false || value === 'off') return null
+    const inner = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+    if (value !== true && value !== null && value !== 'on' && !(value && typeof value === 'object'))
+        errors.push(`${at}.loop must be true or a mapping with \`pause:\` / \`idle:\` (minutes)`)
+    const minutes = (key: 'pause' | 'idle', bounds: { default: number; min: number; max: number }): number => {
+        const raw = inner[key] ?? o[key]
+        if (raw === undefined || raw === null || raw === '') return bounds.default
+        const n =
+            typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim().replace(/m(in)?$/, '')) : NaN
+        if (!Number.isFinite(n)) {
+            errors.push(`${at}.${key} must be a number of minutes (got "${String(raw)}")`)
+            return bounds.default
+        }
+        return Math.min(bounds.max, Math.max(bounds.min, Math.round(n)))
+    }
+    return { pause_min: minutes('pause', LOOP_PAUSE), idle_min: minutes('idle', LOOP_IDLE), ...defaults }
 }
 
 export function parseRoutine(entry: CatalogEntry, defaults: { tz: string }, refs: Refs): ParsedRoutine {
@@ -504,7 +581,7 @@ export function parseRoutine(entry: CatalogEntry, defaults: { tz: string }, refs
     } catch (e) {
         errors.push((e as Error).message)
     }
-    const { triggers, legacySources } = parseTriggers(
+    const { triggers, loop, legacySources } = parseTriggers(
         fm,
         { tz: isTimeZone(tz) ? tz : defaults.tz, window },
         errors,
@@ -558,6 +635,7 @@ export function parseRoutine(entry: CatalogEntry, defaults: { tz: string }, refs
         spec: {
             name: entry.name,
             triggers,
+            loop,
             steps,
             agentStep,
             after,

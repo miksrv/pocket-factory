@@ -49,6 +49,7 @@ const view = (patch: Partial<RoutineView> = {}): RoutineView => ({
             next_run: '2026-10-17T09:00:00Z'
         }
     ],
+    loop: null,
     project: 'work',
     agent: 'writer',
     skill: null,
