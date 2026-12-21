@@ -94,6 +94,8 @@ export interface Config {
         /** A routine run's question or permission request unanswered for this long is answered for the owner (deny / "no answer"); 0 = wait forever. */
         askTimeoutMs: number
     }
+    /** Days the Audit log keeps a tool's output and long inputs whole; older ones are cut to their head. 0 = keep. */
+    auditKeepDays: number
 }
 
 /** The first of the names that is set in the environment (a renamed variable keeps its old name working), else the first. */
@@ -218,7 +220,8 @@ export function loadConfig(): Config {
             lateMinutes: Math.max(0, Math.floor(number(either('ROUTINES_LATE_MIN', 'SCHEDULES_LATE_MIN'), 5))),
             askTimeoutMs:
                 Math.max(0, number(either('ROUTINES_ASK_TIMEOUT_MIN', 'SCHEDULES_ASK_TIMEOUT_MIN'), 120)) * 60_000
-        }
+        },
+        auditKeepDays: Math.max(0, Math.floor(number('AUDIT_KEEP_DAYS', 0)))
     }
 }
 

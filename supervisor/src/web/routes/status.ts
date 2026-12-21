@@ -162,6 +162,8 @@ export function statusRoutes(): Hono<Env> {
                       ? 'token'
                       : loginOf(config.claude.configDir)
             },
+            // The database file with its WAL, and how long the Audit log keeps its detail (Overview → Health).
+            storage: { db_bytes: fileBytes(config.paths.dbFile), audit_keep_days: config.auditKeepDays },
             github: { cli: gh, token: Boolean(process.env.GH_TOKEN), owners: tokenOwners() },
             git: { version: git },
             telegram: {
@@ -208,4 +210,15 @@ export function statusRoutes(): Hono<Env> {
     })
 
     return app
+}
+
+/** A SQLite file's size on disk, its write-ahead log included; 0 when there is none. */
+function fileBytes(file: string): number {
+    return [file, `${file}-wal`].reduce((sum, f) => {
+        try {
+            return sum + fs.statSync(f).size
+        } catch {
+            return sum
+        }
+    }, 0)
 }

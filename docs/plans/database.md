@@ -61,8 +61,10 @@ owner.
 - **Backups**: a nightly `sqlite3 data/db/factory.sqlite ".backup data/backups/factory-<date>.sqlite"`
   next to a `tar` of `data/config`, `data/claude/agents|skills`, `data/claude/.credentials.json`;
   keep seven. (CLAUDE.md "Next" has it under Hardening; this is the concrete shape.)
-- **Hygiene**: `task_events` is the only table that grows without bound. A retention setting
-  (`AUDIT_KEEP_DAYS`, default 0 = keep) with a nightly `DELETE … WHERE ts < ?` and a monthly
-  `PRAGMA optimize` keeps the file small for years.
-- **Visibility**: `data/db` size in Health next to `data/docker`, so growth is seen before it hurts.
+- **Hygiene** (done in 1.9.0): `task_events` is the only table that grows without bound, and 85 % of
+  it is tool inputs and outputs (181 MB on mikserver after two months). `AUDIT_KEEP_DAYS` trims
+  those past the age to their head daily rather than deleting rows, so the Audit log still says
+  what ran; `PRAGMA optimize`, or a VACUUM when a fifth of the file is free.
+- **Visibility** (done in 1.9.0): the database size in Overview → Health, amber past 512 MB while
+  nothing is trimmed.
 - Keep `store/` synchronous and SQL-flavoured for SQLite; do not add an abstraction layer "in case".

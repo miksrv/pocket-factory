@@ -111,7 +111,8 @@ export function testConfig(dataRoot: string): Config {
         maxConcurrentSessions: 2,
         logLevel: 'error',
         timezone: 'UTC',
-        routines: { softStop: 0.85, lateMinutes: 5, askTimeoutMs: 120 * 60_000 }
+        routines: { softStop: 0.85, lateMinutes: 5, askTimeoutMs: 120 * 60_000 },
+        auditKeepDays: 0
     }
 }
 

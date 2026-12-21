@@ -22,6 +22,7 @@ import { migrateEnvKeys, Vault } from './secrets/vault.js'
 import { Transcripts } from './sessions/transcripts.js'
 import { openDatabase } from './store/db.js'
 import { Store } from './store/index.js'
+import { startAuditRetention } from './store/retention.js'
 import { TaskService, type Workspace } from './tasks/service.js'
 import { VERSION } from './version.js'
 import { WebAuth } from './web/auth.js'
@@ -222,8 +223,11 @@ async function main(): Promise<void> {
     sandboxes.start()
     previews.start()
 
+    const stopRetention = startAuditRetention(store, config.auditKeepDays)
+
     const shutdown = (signal: string) => {
         log.info(`${signal} received, stopping`)
+        stopRetention()
         routines.stop()
         auth.stop()
         sandboxes.stop()
