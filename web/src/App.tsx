@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 
 import { AuthProvider } from './components/Auth'
@@ -22,9 +22,11 @@ function Keyed({ element }: { element: React.ReactElement }) {
     return <Fragment key={id}>{element}</Fragment>
 }
 
-export function App() {
+/** `children`: what must sit inside the providers but outside the routes (the leave blocker of `main.tsx`). */
+export function App({ children }: { children?: ReactNode }) {
     return (
         <ConfirmProvider>
+            {children}
             <AuthProvider>
                 <Routes>
                     <Route element={<Layout />}>

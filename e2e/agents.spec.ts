@@ -44,4 +44,22 @@ test.describe('agents editor', () => {
         await expect(page).toHaveURL(/\/agents\/new$/)
         await expect(page.getByRole('textbox', { name: /^Name/ })).toHaveValue('never-saved')
     })
+
+    test("holds the browser's back button over unsaved edits", async ({ page }) => {
+        // Inside the app (one document): back is the router's, not a page load.
+        await page.goto('/agents')
+        await page.getByRole('button', { name: 'New agent' }).click()
+        await page.getByRole('textbox', { name: /^Name/ }).fill('never-saved')
+        await page.goBack()
+
+        const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+        await expect(dialog).toBeVisible()
+        await dialog.getByRole('button', { name: 'Cancel' }).click()
+        await expect(page).toHaveURL(/\/agents\/new$/)
+        await expect(page.getByRole('textbox', { name: /^Name/ })).toHaveValue('never-saved')
+
+        await page.goBack()
+        await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click()
+        await expect(page).toHaveURL(/\/agents$/)
+    })
 })

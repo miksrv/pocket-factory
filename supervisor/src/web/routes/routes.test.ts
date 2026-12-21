@@ -186,6 +186,21 @@ describe('API routes (open mode)', () => {
         })
     })
 
+    describe('GET /api/tasks/:id', () => {
+        it('sends every event, or with ?after only the newer ones (the task page polls so)', async () => {
+            const conversation = t.ctx.tasks.newConversation('web', null, null, null)
+            const task = t.ctx.store.createTask(conversation.id, 'web', 'x')
+            const ids = ['one', 'two', 'three'].map((text) => t.ctx.store.addEvent(task.id, 'text', { text }).id)
+            const events = async (query = '') =>
+                ((await (await t.request(`/api/tasks/${task.id}${query}`)).json()) as { events: Array<{ id: number }> })
+                    .events
+            expect((await events()).map((e) => e.id)).toEqual(ids)
+            expect((await events(`?after=${ids[0]}`)).map((e) => e.id)).toEqual(ids.slice(1))
+            expect(await events(`?after=${ids[2]}`)).toEqual([])
+            expect(await events('?after=junk')).toHaveLength(3)
+        })
+    })
+
     describe('conversations', () => {
         const create = async (body: unknown = {}) => {
             const res = await t.request('/api/conversations', json(body))

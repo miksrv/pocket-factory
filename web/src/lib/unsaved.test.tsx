@@ -1,13 +1,15 @@
-import { Link, Route, Routes } from 'react-router-dom'
-import { screen } from '@testing-library/react'
+import { createMemoryRouter, Link, Route, RouterProvider, Routes } from 'react-router-dom'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { ConfirmProvider } from '../components/Modal'
 import { renderWithProviders } from '../test/render'
-import { isUnsaved, setUnsaved, useLeaveGuard } from './unsaved'
+import { isUnsaved, LeaveBlocker, useLeaveGuard, useUnsaved } from './unsaved'
 
-function Page({ onLeave }: { onLeave: () => void }) {
+function Page({ onLeave, dirty = false }: { onLeave: () => void; dirty?: boolean }) {
     const { leave, guard } = useLeaveGuard()
+    useUnsaved(dirty)
     return (
         <>
             <Link
@@ -26,12 +28,17 @@ function Page({ onLeave }: { onLeave: () => void }) {
     )
 }
 
-const renderPage = (onLeave = vi.fn()) =>
+const renderPage = (onLeave = vi.fn(), dirty = false) =>
     renderWithProviders(
         <Routes>
             <Route
                 path='/'
-                element={<Page onLeave={onLeave} />}
+                element={
+                    <Page
+                        onLeave={onLeave}
+                        dirty={dirty}
+                    />
+                }
             />
             <Route
                 path='/other'
@@ -41,16 +48,20 @@ const renderPage = (onLeave = vi.fn()) =>
     )
 
 describe('unsaved', () => {
-    afterEach(() => {
-        setUnsaved(false)
-    })
-
-    it('keeps one flag', () => {
+    it('holds a mark per form while it has edits, gone when clean or unmounted', () => {
+        const Form = ({ dirty }: { dirty: boolean }) => {
+            useUnsaved(dirty)
+            return null
+        }
         expect(isUnsaved()).toBe(false)
-        setUnsaved(true)
+        const one = render(<Form dirty />)
+        const two = render(<Form dirty />)
         expect(isUnsaved()).toBe(true)
-        setUnsaved(false)
+        one.rerender(<Form dirty={false} />)
+        expect(isUnsaved()).toBe(true) // the other form still has edits
+        two.unmount()
         expect(isUnsaved()).toBe(false)
+        one.unmount()
     })
 
     it('lets a clean form go without asking', async () => {
@@ -66,8 +77,7 @@ describe('unsaved', () => {
 
     it('asks before a link drops unsaved edits and stays on Cancel', async () => {
         const user = userEvent.setup()
-        setUnsaved(true)
-        renderPage()
+        renderPage(vi.fn(), true)
         await user.click(screen.getByRole('link', { name: 'Other page' }))
         const dialog = screen.getByRole('dialog', { name: 'Discard unsaved changes?' })
         expect(dialog).toHaveAccessibleDescription(/edits that are not saved/)
@@ -78,8 +88,7 @@ describe('unsaved', () => {
 
     it('navigates once the reader agrees to discard', async () => {
         const user = userEvent.setup()
-        setUnsaved(true)
-        renderPage()
+        renderPage(vi.fn(), true)
         await user.click(screen.getByRole('link', { name: 'Other page' }))
         await user.click(screen.getByRole('button', { name: 'Discard' }))
         expect(await screen.findByRole('heading', { name: 'Other' })).toBeInTheDocument()
@@ -88,11 +97,70 @@ describe('unsaved', () => {
     it('runs a guarded action after the discard', async () => {
         const user = userEvent.setup()
         const onLeave = vi.fn()
-        setUnsaved(true)
-        renderPage(onLeave)
+        renderPage(onLeave, true)
         await user.click(screen.getByRole('button', { name: 'Close editor' }))
         expect(onLeave).not.toHaveBeenCalled()
         await user.click(screen.getByRole('button', { name: 'Discard' }))
         await vi.waitFor(() => expect(onLeave).toHaveBeenCalledOnce())
+    })
+
+    describe('LeaveBlocker (the data router of main.tsx)', () => {
+        const mount = () => {
+            const router = createMemoryRouter(
+                [
+                    {
+                        path: '*',
+                        element: (
+                            <ConfirmProvider>
+                                <LeaveBlocker />
+                                <Routes>
+                                    <Route
+                                        path='/'
+                                        element={<h1>List</h1>}
+                                    />
+                                    <Route
+                                        path='/edit'
+                                        element={
+                                            <Page
+                                                onLeave={vi.fn()}
+                                                dirty
+                                            />
+                                        }
+                                    />
+                                    <Route
+                                        path='/other'
+                                        element={<h1>Other</h1>}
+                                    />
+                                </Routes>
+                            </ConfirmProvider>
+                        )
+                    }
+                ],
+                { initialEntries: ['/', '/edit'], initialIndex: 1 }
+            )
+            render(<RouterProvider router={router} />)
+            return router
+        }
+
+        it("holds the browser's back button while a form has edits, and goes on Discard", async () => {
+            const user = userEvent.setup()
+            const router = mount()
+            await act(() => router.navigate(-1))
+            expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeInTheDocument()
+            await user.click(screen.getByRole('button', { name: 'Cancel' }))
+            expect(router.state.location.pathname).toBe('/edit')
+            await act(() => router.navigate(-1))
+            await user.click(screen.getByRole('button', { name: 'Discard' }))
+            expect(await screen.findByRole('heading', { name: 'List' })).toBeInTheDocument()
+        })
+
+        it('asks once for a guarded link, not again at the blocker', async () => {
+            const user = userEvent.setup()
+            mount()
+            await user.click(screen.getByRole('link', { name: 'Other page' }))
+            await user.click(screen.getByRole('button', { name: 'Discard' }))
+            expect(await screen.findByRole('heading', { name: 'Other' })).toBeInTheDocument()
+            expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes?' })).not.toBeInTheDocument()
+        })
     })
 })
