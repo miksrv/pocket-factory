@@ -407,7 +407,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@codemirror/view@npm:^6.0.0, @codemirror/view@npm:^6.17.0, @codemirror/view@npm:^6.23.0, @codemirror/view@npm:^6.27.0, @codemirror/view@npm:^6.37.0, @codemirror/view@npm:^6.42.0, @codemirror/view@npm:^6.44.3":
+"@codemirror/view@npm:^6.0.0, @codemirror/view@npm:^6.17.0, @codemirror/view@npm:^6.23.0, @codemirror/view@npm:^6.27.0, @codemirror/view@npm:^6.37.0, @codemirror/view@npm:^6.42.0":
   version: 6.44.3
   resolution: "@codemirror/view@npm:6.44.3"
   dependencies:
@@ -416,6 +416,18 @@ __metadata:
     style-mod: "npm:^4.1.0"
     w3c-keyname: "npm:^2.2.4"
   checksum: 10c0/e34c52cd7113cfac531b901a77d341701048a1f03d01f28b4172b84be69f8c80ec6b00427fbd4b62eccaca5c6524bb2957465195fd6eb9e08df02a5fe49cbd59
+  languageName: node
+  linkType: hard
+
+"@codemirror/view@npm:^6.44.5":
+  version: 6.44.5
+  resolution: "@codemirror/view@npm:6.44.5"
+  dependencies:
+    "@codemirror/state": "npm:^6.7.0"
+    crelt: "npm:^1.0.6"
+    style-mod: "npm:^4.1.0"
+    w3c-keyname: "npm:^2.2.4"
+  checksum: 10c0/57fb8c50f9e0b7b527ef2affdb8550888cc55e6bc28d8ccc8c9b00c09ca3573fb2d70f47a4cc144cef641b8eb80fd44400937d0d306f93ae9ea0043af7fec461
   languageName: node
   linkType: hard
 
@@ -696,12 +708,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hono/node-server@npm:^2.1.13":
-  version: 2.1.13
-  resolution: "@hono/node-server@npm:2.1.13"
+"@hono/node-server@npm:^2.2.0":
+  version: 2.2.0
+  resolution: "@hono/node-server@npm:2.2.0"
   peerDependencies:
     hono: ^4 || ^5.0.0-0
-  checksum: 10c0/69fe8e106e42ab0094e6df8990ebc6a4c44cf2a5e17dd070abc92fc3d4859f25ceb71af82d3c7989bc7ab749169acbc0b57dbda91c6f0cc204a0ccb4c2ae90ae
+  checksum: 10c0/f28f9ef42308378168990e2401d42bd9ee959b01d6bcd47f2a25587373229eb8c5c3bdea7da80fefe69cad677a21ec0531b8cb5b4df4efe4470c49476fd7f85d
   languageName: node
   linkType: hard
 
@@ -955,10 +967,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@pocket-factory/supervisor@workspace:supervisor"
   dependencies:
-    "@hono/node-server": "npm:^2.1.13"
+    "@hono/node-server": "npm:^2.2.0"
     "@types/node": "npm:^22.20.8"
     grammy: "npm:^1.48.0"
-    hono: "npm:^5.0.4"
+    hono: "npm:^5.0.5"
     tsx: "npm:^4.23.16"
     typescript: "npm:^6.0.3"
     yaml: "npm:^2.9.1"
@@ -980,7 +992,7 @@ __metadata:
     "@codemirror/legacy-modes": "npm:^6.5.5"
     "@codemirror/search": "npm:^6.7.3"
     "@codemirror/state": "npm:^6.7.6"
-    "@codemirror/view": "npm:^6.44.3"
+    "@codemirror/view": "npm:^6.44.5"
     "@lezer/highlight": "npm:^1.2.5"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^8.0.0"
@@ -994,8 +1006,8 @@ __metadata:
     echarts: "npm:^6.1.0"
     highlight.js: "npm:^11.13.0"
     jsdom: "npm:^31.3.0"
-    lucide-react: "npm:^1.94.0"
-    marked: "npm:^18.4.2"
+    lucide-react: "npm:^1.96.0"
+    marked: "npm:^18.4.4"
     react: "npm:^19.3.1"
     react-dom: "npm:^19.3.1"
     react-router-dom: "npm:^7.18.8"
@@ -2345,10 +2357,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"hono@npm:^5.0.4":
-  version: 5.0.4
-  resolution: "hono@npm:5.0.4"
-  checksum: 10c0/b049fc7a440c4fcc4f57441e064219c1d12081db490ef02ce2c75ef5b6591742941a2ddad20192a4eca33d1d9bd1667fa0f8b75d28730b724f8319ef9f529f44
+"hono@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "hono@npm:5.0.5"
+  checksum: 10c0/fb0694886f21b26da5a7c1a1a84adaa4690e261cad65fae7f879c227d0bfa00d3addb58787169fa3391017c487a303d35f839919de142f1f1721f4a82227f24f
   languageName: node
   linkType: hard
 
@@ -2706,16 +2718,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lucide-react@npm:^1.94.0":
-  version: 1.94.0
-  resolution: "lucide-react@npm:1.94.0"
+"lucide-react@npm:^1.96.0":
+  version: 1.96.0
+  resolution: "lucide-react@npm:1.96.0"
   peerDependencies:
     "@types/react": "*"
     react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/bc2b318c95e38ecde654872135d0b8826a343162134e2c65e3d799d9f9c364cff994484d232ceb9189bbab7514541fa081833c318f57cf83f17908e503166b10
+  checksum: 10c0/91c6a502faab2f5c74516feab32cbc6caecb6bafb2b9a53d0366dfb0b8ed02170d9c237c8270f136eaf7ccfe56754c6354c115b7ede9a22e6b0e76d0ebb30374
   languageName: node
   linkType: hard
 
@@ -2748,12 +2760,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"marked@npm:^18.4.2":
-  version: 18.4.2
-  resolution: "marked@npm:18.4.2"
+"marked@npm:^18.4.4":
+  version: 18.4.4
+  resolution: "marked@npm:18.4.4"
   bin:
     marked: bin/marked.js
-  checksum: 10c0/e1ac4f2f9b5db5a3bed6ab63fc18d92ecf36af6e879f5d6caeb5828b07cc822c30bc4f4e9a92e533374c8345f681cd78ef89c314ce7af513ad5c66feb444124b
+  checksum: 10c0/5601f49a977871485f63e164c7742d1ffbe266ac776981e4e7afcc8df50b8458d68f4cb049070171322f687a4f3d2bf4f6b4cdad60d33243fc61095f41ffaafa
   languageName: node
   linkType: hard
 
